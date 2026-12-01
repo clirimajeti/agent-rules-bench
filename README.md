@@ -37,9 +37,11 @@ Each place is one arm:
 | `prose_loaded`, `prose` | text in `CLAUDE.md` or `AGENTS.md` itself | always, in every session |
 | `rule_only` | a lint rule (ESLint for TypeScript, ast-grep for Java and Python) that a feedback loop runs on every edit | when it breaks the rule |
 | `pointer_only` | the one-line pointer below, without the feedback loop | always, but nothing checks it |
+| `rules_control` | the same as `rules`, run in the same batch as the Plan 1 ablations | as `rules` |
 | `rules` | the lint rule and the loop, plus a one-line pointer in a folder `CLAUDE.md` that names it (the setup [codemyrules](https://github.com/clirimajeti/codemyrules) builds) | always, and the loop tells it when it breaks the rule |
 
 `none` is the baseline without the rules.
+`generated` is what codemyrules built on its own from the `prose_buried` state: its rules, slimmed docs, pointers and feedback loop.
 
 ## The data at a glance
 
@@ -58,23 +60,29 @@ Confirmatory studies have an analysis plan that was committed (Plans 1 to 5) or 
 
 | Plan | Kind | Study | Project (language) | Models | Runs | Review-fix sessions | Sessions |
 |---|---|---|---|---|---:|---:|---:|
-| - | exploratory | [jhipster-clock-authorities](studies/jhipster-clock-authorities/README.md) | jhipster-sample-app (Java) | Sonnet | 24 | 0 | 24 |
-| - and 1 | exploratory and confirmatory | [jhipster-buried](studies/jhipster-buried/README.md) | jhipster-sample-app (Java) | Sonnet, Haiku | 96 | 17 | 113 |
-| - and 1 | exploratory and confirmatory | [fastapi-crud-status](studies/fastapi-crud-status/README.md) | full-stack-fastapi-template (Python) | Sonnet, Haiku | 112 | 10 | 122 |
-| - and 1 | exploratory and confirmatory | [bulletproof-notify-querykey](studies/bulletproof-notify-querykey/README.md) | bulletproof-react (TypeScript) | Sonnet, Haiku | 112 | 6 | 118 |
-| 3 | confirmatory | [bulletproof-large-context](studies/bulletproof-large-context/README.md) | bulletproof-react (TypeScript) | Sonnet, Haiku | 64 | 3 | 67 |
-| 4 | confirmatory | [bulletproof-40-rules](studies/bulletproof-40-rules/README.md) | bulletproof-react (TypeScript) | Sonnet, Haiku | 96 | 35 | 131 |
-| 5 | confirmatory | [bulletproof-business-context](studies/bulletproof-business-context/README.md) | bulletproof-react (TypeScript) | Sonnet, Haiku | 288 | 36 | 324 |
+| - | exploratory | [jhipster-clock-authorities](studies/jhipster-clock-authorities/README.md) | jhipster-sample-app&nbsp;(Java) | Sonnet | 24 | 0 | 24 |
+| - | exploratory | [jhipster-buried](studies/jhipster-buried/README.md) ¹ | jhipster-sample-app&nbsp;(Java) | Sonnet,&nbsp;Haiku | 48 | 11 | 59 |
+| - | exploratory | [fastapi-crud-status](studies/fastapi-crud-status/README.md) ¹ | full-stack-fastapi-template&nbsp;(Python) | Sonnet,&nbsp;Haiku | 64 | 2 | 66 |
+| - | exploratory | [bulletproof-notify-querykey](studies/bulletproof-notify-querykey/README.md) ¹ | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 64 | 6 | 70 |
+| 1 | confirmatory | [jhipster-buried](studies/jhipster-buried/README.md) ² | jhipster-sample-app&nbsp;(Java) | Sonnet,&nbsp;Haiku | 48 | 6 | 54 |
+| 1 | confirmatory | [fastapi-crud-status](studies/fastapi-crud-status/README.md) ² | full-stack-fastapi-template&nbsp;(Python) | Sonnet,&nbsp;Haiku | 48 | 8 | 56 |
+| 1 | confirmatory | [bulletproof-notify-querykey](studies/bulletproof-notify-querykey/README.md) ² | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 48 | 0 | 48 |
+| 3 | confirmatory | [bulletproof-large-context](studies/bulletproof-large-context/README.md) | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 64 | 3 | 67 |
+| 4 | confirmatory | [bulletproof-40-rules](studies/bulletproof-40-rules/README.md) | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 96 | 35 | 131 |
+| 5 | confirmatory | [bulletproof-business-context](studies/bulletproof-business-context/README.md) | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 288 | 36 | 324 |
 | | | **Plans 1 to 5, Claude Code** | | | **792** | **107** | **899** |
-| - | exploratory | [local agents](studies/local-agents.md) (bulletproof-notify-querykey) | bulletproof-react (TypeScript) | qwen3.6 in pi and Codex | 48 | 28 | 76 |
-| 6 | confirmatory | [bulletproof-conventions](studies/bulletproof-conventions/README.md) | bulletproof-react (TypeScript) | Sonnet, Haiku | 128 | 31 | 159 |
-| 6 | confirmatory | [formbricks-conventions](studies/formbricks-conventions/README.md) | Formbricks (TypeScript) | Sonnet, Haiku | 128 | 14 | 142 |
-| 6 | confirmatory (secondary) | both Plan 6 studies | as above | qwen3.6 in Codex | 128 | 66 | 194 |
-| 6 | exploratory ([D1](studies/plan-6-deviations.md)) | both Plan 6 studies | as above | Opus 5.5, Fable 5.2 | 56 | 6 | 62 |
-| 7 | confirmatory | [n8n-conventions](studies/n8n-conventions/README.md) | n8n (TypeScript) | Sonnet, Haiku | 128 | 31 | 159 |
+| - | exploratory | [local agents](studies/local-agents.md) (bulletproof-notify-querykey) | bulletproof-react&nbsp;(TypeScript) | qwen3.6&nbsp;in&nbsp;pi&nbsp;and&nbsp;Codex | 48 | 28 | 76 |
+| 6 | confirmatory | [bulletproof-conventions](studies/bulletproof-conventions/README.md) | bulletproof-react&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 128 | 31 | 159 |
+| 6 | confirmatory | [formbricks-conventions](studies/formbricks-conventions/README.md) | Formbricks&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 128 | 14 | 142 |
+| 6 | secondary | [both Plan 6 studies](studies/plan-6-results.md) | bulletproof-react,&nbsp;Formbricks | qwen3.6&nbsp;in&nbsp;Codex | 128 | 66 | 194 |
+| 6 | exploratory ([D1](studies/plan-6-deviations.md)) | [both Plan 6 studies](studies/plan-6-results.md) | bulletproof-react,&nbsp;Formbricks | Opus&nbsp;5.5,&nbsp;Fable&nbsp;5.2 | 56 | 6 | 62 |
+| 7 | confirmatory | [n8n-conventions](studies/n8n-conventions/README.md) | n8n&nbsp;(TypeScript) | Sonnet,&nbsp;Haiku | 128 | 31 | 159 |
 | | | **All analysed runs** | | | **1,408** | **283** | **1,691** |
 
-In jhipster-buried, fastapi-crud-status and bulletproof-notify-querykey, 144 runs belong to the confirmatory Plan 1 ablation and the other 176 (plus jhipster-clock-authorities) are exploratory: 200 exploratory and 592 confirmatory runs in Plans 1 to 5.
+¹ Arms `prose_buried`, `rules` and `generated`, and in fastapi-crud-status and bulletproof-notify-querykey also `prose_loaded`.
+² The Plan 1 ablation arms `rules_control`, `rule_only` and `pointer_only` ([studies/ablation.md](studies/ablation.md)).
+
+In Plans 1 to 5, 200 runs are exploratory and 592 confirmatory.
 
 ### Runs that are not analysed
 
