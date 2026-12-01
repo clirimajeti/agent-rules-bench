@@ -105,6 +105,7 @@ Cost is the named arm against the other one, total cost per run including review
 | [Plan 6](studies/plan-6-results.md): two projects, Claude | confirmatory | 256 | 28/128 | 17/128 | rules +6% (90%: -5% to +18%) | not supported after Holm (p = 0.095) |
 | [Plan 6](studies/plan-6-results.md): two projects, qwen3.6 in Codex | confirmatory (secondary) | 128 | 47/64 | 19/64 | tokens only | rules help a weaker model (p < 0.001) |
 | [Plan 7](studies/plan-7-results.md): n8n, maintainers' rules | confirmatory | 128 | 31/64 | 0/64 | rules -24% (90%: -30% to -18%) | rules hold where loaded prose fails (p < 0.001, supported) |
+| [Models](studies/models.md): Haiku with rules against Sonnet without | exploratory | 600 of the 792 | Sonnet without rules: 40/200 | Haiku with rules: 0/104 | Haiku $0.015 against Sonnet $0.144 per run | a smaller model with rules holds the conventions |
 | [Local agents](studies/local-agents.md): qwen3.6 in pi and Codex | exploratory | 48 | 16/16 buried, 11/16 loaded | 1/16 | tokens only | buried prose fails in both harnesses |
 
 Costs are a 95% interval unless the row says 90% (the equivalence tests of Plans 6 and 7).
@@ -179,6 +180,12 @@ Registered on OSF before the runs; changes are in [plan-7-deviations.md](studies
 `bench.mjs verify` builds and tests each final diff on the plain upstream commit.
 - Production code passes the project's original test suite in 773 of 792 runs; the setups do not differ, and the 19 failures are type and compile errors (15 of them Haiku) unrelated to the rules.
 - Plans 6 and 7 report verify per arm in their results files; there too the arms do not differ much.
+
+### Exploratory: a smaller model with rules, 600 runs ([studies/models.md](studies/models.md))
+
+600 of the 792 runs of Plans 1 to 5, grouped by model and setup after seeing the data.
+- Haiku with lint rules and the feedback loop broke a convention in 0 of 104 runs, Sonnet without rules in 40 of 200 (20%), at about a tenth of the cost per run ($0.015 against $0.144).
+- Production code passed the original tests about equally often (96% against 98%, p = 0.452); Haiku's own new tests failed more often (91% against 98%, p = 0.013), in studies where the agent could not run tests.
 
 ### Local model in other harnesses, exploratory, 48 runs ([studies/local-agents.md](studies/local-agents.md))
 
