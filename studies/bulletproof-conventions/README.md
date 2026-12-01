@@ -1,6 +1,6 @@
 # bulletproof-conventions: the bulletproof-react half of Plan 6
 
-Plan 6, [plan-6.md](../plan-6.md) (final; registered on OSF on 2026-11-15 before any real run: https://osf.io/9hdjs, embargoed). Changes since then: [plan-6-deviations.md](../plan-6-deviations.md). Only the pilot has run; it is not analysed.
+Plan 6, [plan-6.md](../plan-6.md) (final; registered on OSF on 2026-11-15 before any real run: https://osf.io/9hdjs, embargoed). Changes since then: [plan-6-deviations.md](../plan-6-deviations.md). All runs are done: 128 with Sonnet and Haiku, 64 with qwen3.6 in Codex, and 32 exploratory runs with Opus 5.5 and Fable 5.2; results are in [plan-6-results.md](../plan-6-results.md).
 The Formbricks half is [formbricks-conventions](../formbricks-conventions/README.md).
 
 ## What is reused and what is new
