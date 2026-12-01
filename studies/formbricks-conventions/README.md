@@ -1,6 +1,6 @@
 # formbricks-conventions
 
-Plan 6, [plan-6.md](../plan-6.md) (final; registered on OSF on 2026-11-15 before any real run: https://osf.io/9hdjs, embargoed). Changes since then: [plan-6-deviations.md](../plan-6-deviations.md). Only the pilot has run; it is not analysed.
+Plan 6, [plan-6.md](../plan-6.md) (final; registered on OSF on 2026-11-15 before any real run: https://osf.io/9hdjs, embargoed). Changes since then: [plan-6-deviations.md](../plan-6-deviations.md). All runs are done: 128 with Sonnet and Haiku, 64 with qwen3.6 in Codex, and 24 exploratory runs with Opus 5.5 and Fable 5.2 (one more Fable run failed); results are in [plan-6-results.md](../plan-6-results.md).
 Four conventions that the Formbricks maintainers wrote and do not lint, at commit `fa28916` (31 Oct 2026, before the wfx-loot wave):
 
 | Rule | Kind | Source |
@@ -24,4 +24,4 @@ FORMBRICKS_SRC=<checkout of fa28916> npm test                   # also: each sou
 `verify` needs Docker: every step runs in `node:24-bookworm` with only the checkout mounted (no credentials), installs with the frozen lockfile and `--ignore-scripts`, and runs the type check and the tests related to the changed files.
 The 8 test files in `baseline-failing-tests.txt` fail on the unchanged commit in the container (two full runs: 18 and 21 failing tests, so some are flaky) and are excluded.
 
-The pilot runs (16, never analysed) are in `results-pilot/`, with notes at the end of its `summary.md`.
+The pilot runs (24, never analysed) are in `results-pilot/`, with notes at the end of its `summary.md`.
