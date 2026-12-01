@@ -54,6 +54,10 @@ Confirmatory, the same 40 conventions in a realistic `CLAUDE.md`, 288 runs ([stu
 - On tasks no convention applies to, the 1.9k tokens of prose cost a few percent of a session with a warm prompt cache, too little to measure (+3%, -19% to +29%).
 - Exploratory, pooled with the 40-rules study after seeing both: prose broke a convention in 7 of 64 runs, lint rules in none (p = 0.007), at equal cost.
 
+A smaller model with rules, exploratory, 600 runs ([studies/models.md](studies/models.md)):
+- Pooled from seven studies after seeing the data: Haiku with lint rules and the feedback loop broke a convention in 0 of 104 runs, Sonnet without rules in 40 of 200 (20%), at about a tenth of the cost per run ($0.015 against $0.144).
+- Production code passed the original tests about equally often (96% against 98%, p = 0.452); Haiku's own new tests failed more often (91% against 98%, p = 0.013), in studies where the agent could not run tests.
+
 Functional correctness, all 792 runs (`bench.mjs verify`: each final diff built and tested on the plain upstream commit):
 - Production code passes the project's original test suite in 773 of 792 runs; the setups do not differ, and the 19 failures are type and compile errors (15 of them Haiku) unrelated to the rules.
 
