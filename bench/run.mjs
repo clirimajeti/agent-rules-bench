@@ -31,9 +31,16 @@ export function planRuns(study, onlyArms, onlyModels) {
 
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
 
-function reset(copy) {
+// With cleanRun, ignored files go too (build output, caches), except cleanRun.keep, and cleanRun.beforeRun runs
+// in the copy (for example to stop build daemons), so every run starts from the same state.
+function reset(copy, study) {
+  const clean = study?.cleanRun;
   git(copy, 'reset', '-q', '--hard', 'bench-base');
-  git(copy, 'clean', '-qfd');
+  git(copy, 'clean', clean ? '-qfdx' : '-qfd', ...(clean?.keep ?? []).flatMap((k) => ['-e', k]));
+  if (clean?.beforeRun) {
+    const r = spawnSync(clean.beforeRun[0], clean.beforeRun.slice(1), { cwd: copy, encoding: 'utf8', timeout: 300000, env: { ...process.env, BENCH_COPY: copy, BENCH_STUDY_DIR: study.studyDir } });
+    if (r.status !== 0) throw new Error(`cleanRun.beforeRun failed in ${copy}: ${`${r.stderr ?? ''}${r.error?.message ?? ''}`.trim().split('\n').pop()}`);
+  }
   const loop = path.join(copy, LOOP_DIR);
   if (fs.existsSync(loop)) for (const f of fs.readdirSync(loop)) if (f === 'failures.log' || /^turn-.*\.txt$/.test(f)) fs.rmSync(path.join(loop, f));
 }
@@ -69,7 +76,18 @@ function agentProcess(study, spec, prompt, outBase, cmds) {
   }
   const args = ['-p', prompt, '--output-format', 'json', '--model', spec.model, '--max-turns', String(spec.maxTurns ?? study.maxTurns),
     '--permission-mode', 'acceptEdits', '--setting-sources', 'project,local', '--allowedTools', study.allowedTools.join(' ')];
-  return { cmd: cmds.claude[0], args: [...cmds.claude.slice(1), ...args], env: process.env, parse: (out) => JSON.parse(out), timeoutSec: spec.timeoutSec };
+  let env = process.env;
+  // cleanRun.freshConfig: an empty Claude Code config folder and an empty HOME per session, kept next to the
+  // session's output with its transcript. Claude Code reads ~/.claude/CLAUDE.md from HOME even with its own config
+  // folder, so both are needed to keep out the user's CLAUDE.md, memory, plugins and connectors. Login goes through
+  // CLAUDE_CODE_OAUTH_TOKEN, since an empty config folder has none.
+  if (study.cleanRun?.freshConfig) {
+    const configDir = `${outBase}.claude`, home = `${outBase}.home`;
+    for (const d of [configDir, home]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true }); }
+    env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+    args.push('--strict-mcp-config');
+  }
+  return { cmd: cmds.claude[0], args: [...cmds.claude.slice(1), ...args], env, parse: (out) => JSON.parse(out), timeoutSec: spec.timeoutSec };
 }
 
 function session(study, copy, spec, prompt, outBase, cmds) {
@@ -173,7 +191,7 @@ async function runOne(study, run, cmds, log, { first = true, versions = null } =
   const copy = run.copy;
   const startedAt = new Date().toISOString();
   fs.mkdirSync(run.dir, { recursive: true });
-  if (first) reset(copy);
+  if (first) reset(copy, study);
   const task = await session(study, copy, run.spec, run.task.prompt, path.join(run.dir, 'task'), cmds);
   const afterTask = evaluate(study, copy);
   let fix = null;
@@ -262,7 +280,10 @@ export async function runStudy(study, { arms: onlyArms, models: onlyModels, dryR
     for (const r of queue.flat()) log(`  would run ${r.id}`);
     return [];
   }
-  if (todo.length) assertNoClaudeMemoryAbove(study.workdir);
+  if (todo.length) assertNoClaudeMemoryAbove(study.workdir, { strict: Boolean(study.cleanRun?.freshConfig) });
+  if (todo.length && study.cleanRun?.freshConfig && todo.some((r) => r.spec.agent === 'claude') && !process.env.CLAUDE_CODE_OAUTH_TOKEN && !process.env.ANTHROPIC_API_KEY) {
+    throw new Error('cleanRun.freshConfig needs CLAUDE_CODE_OAUTH_TOKEN (from "claude setup-token") or ANTHROPIC_API_KEY, since a fresh config folder has no login');
+  }
   for (const copy of new Set(todo.map((r) => r.copy))) {
     if (git(copy, 'rev-parse', '-q', '--verify', 'bench-base').status !== 0) throw new Error(`${copy} is not prepared; run "prepare" first`);
     // Every checker, and the lint loop of a rules copy, must run before any session does: a checker that fails
@@ -296,7 +317,7 @@ export async function runStudy(study, { arms: onlyArms, models: onlyModels, dryR
         running++;
         (async () => {
           for (const r of u) results.push(await runOne(study, r, cmds, log, { first: !study.sequence || r.task.id === study.tasks[0].id, versions }));
-          reset(u[0].copy);
+          reset(u[0].copy, study);
         })().catch((e) => { stop ??= e; }).then(() => {
           busy.delete(u[0].copy);
           if (isLocal(u)) localBusy = false;

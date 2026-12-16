@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadStudy, validateStudy } from '../config.mjs';
+import { assertNoClaudeMemoryAbove, loadStudy, validateStudy } from '../config.mjs';
 import { prepareStudy } from '../prepare.mjs';
 import { costOf, fixPrompt, ignoredCatches, runStudy, shuffle } from '../run.mjs';
 import { aggregate, loadResults, summarizeStudy } from '../summarize.mjs';
@@ -491,4 +491,47 @@ test('loopArgs finds the loop of old installs (one script per hook) and of codem
   assert.deepEqual(loopArgs(dir, 'lint-edited.mjs'), [cli, 'hook', 'edited']);
   assert.deepEqual(loopArgs(dir, 'lint-turn.mjs'), [cli, 'hook', 'turn']);
   assert.deepEqual(loopArgs(dir, 'guard.mjs'), [cli, 'hook', 'guard']);
+});
+
+test('cleanRun: ignored files go before every run except the kept ones, beforeRun runs, and each session gets a fresh config', async (t) => {
+  const { root, file } = setup(t, {
+    arms: [{ id: 'rules', setup: 'arms/rules.sh' }], fix: undefined, build: undefined,
+    cleanRun: { keep: ['deps'], beforeRun: ['node', '-e', "require('fs').appendFileSync(process.env.BENCH_STUDY_DIR + '/before.log', require('path').basename(process.cwd()) + '\\n')"], freshConfig: true },
+  });
+  fs.appendFileSync(path.join(path.dirname(file), 'arms', 'rules.sh'), 'printf "build.out\\ndeps/\\n" > .gitignore\nmkdir -p deps && touch deps/x\n');
+  const study = loadStudy(file);
+  prepareStudy(study, () => {});
+  const seen = path.join(root, 'seen.jsonl');
+  t.after(() => { delete process.env.FAKE_SEEN; delete process.env.CLAUDE_CODE_OAUTH_TOKEN; });
+  process.env.FAKE_SEEN = seen;
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  const key = process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+  t.after(() => { if (key !== undefined) process.env.ANTHROPIC_API_KEY = key; });
+  await assert.rejects(runStudy(study, { claudeCmd: ['node', FAKE_CLAUDE], log: () => {} }), /freshConfig needs CLAUDE_CODE_OAUTH_TOKEN/);
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token';
+  await runStudy(study, { claudeCmd: ['node', FAKE_CLAUDE], log: () => {} });
+  const lines = fs.readFileSync(seen, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(lines.length, 2);
+  for (const l of lines) assert.deepEqual([l.leftover, l.kept, l.noMemory, l.strictMcp], [false, true, true, true]);
+  assert.notEqual(lines[0].configDir, lines[1].configDir);
+  assert.match(lines[0].configDir, /results\/rules-sonnet-T1-\d\/task\.claude$/);
+  assert.match(lines[0].home, /results\/rules-sonnet-T1-\d\/task\.home$/);
+  assert.ok(fs.existsSync(lines[0].configDir), 'the config folder is kept with the results');
+  assert.deepEqual(fs.readFileSync(path.join(path.dirname(file), 'before.log'), 'utf8').trim().split('\n'), ['rules', 'rules', 'rules', 'rules']); // before each run and after each
+});
+
+test('a clean run also refuses a .claude/CLAUDE.md above the workdir, a normal run only one that is not the user memory', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arb-mem-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, '.claude'));
+  fs.writeFileSync(path.join(root, '.claude', 'CLAUDE.md'), '# rules\n');
+  const work = path.join(root, 'work');
+  assert.throws(() => assertNoClaudeMemoryAbove(work), /\.claude\/CLAUDE\.md lies above/);
+  assert.throws(() => assertNoClaudeMemoryAbove(work, { strict: true }), /\.claude\/CLAUDE\.md lies above/);
+  const user = path.join(os.homedir(), '.claude', 'CLAUDE.md');
+  if (fs.existsSync(user)) {
+    const inHome = path.join(os.homedir(), '.cache', 'arb-none', 'work');
+    assert.doesNotThrow(() => assertNoClaudeMemoryAbove(inHome));
+    assert.throws(() => assertNoClaudeMemoryAbove(inHome, { strict: true }), /lies above/);
+  }
 });
