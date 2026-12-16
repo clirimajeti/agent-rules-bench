@@ -76,7 +76,8 @@ function agentProcess(study, spec, prompt, outBase, cmds) {
   }
   const args = ['-p', prompt, '--output-format', 'json', '--model', spec.model, '--max-turns', String(spec.maxTurns ?? study.maxTurns),
     '--permission-mode', 'acceptEdits', '--setting-sources', 'project,local', '--allowedTools', study.allowedTools.join(' ')];
-  let env = process.env;
+  // For hooks of an arm: which session this is (task or fix), and where they may log next to its output.
+  let env = { ...process.env, BENCH_SESSION: path.basename(outBase), BENCH_SESSION_OUT: outBase };
   // cleanRun.freshConfig: an empty Claude Code config folder and an empty HOME per session, kept next to the
   // session's output with its transcript. Claude Code reads ~/.claude/CLAUDE.md from HOME even with its own config
   // folder, so both are needed to keep out the user's CLAUDE.md, memory, plugins and connectors. Login goes through
@@ -84,13 +85,14 @@ function agentProcess(study, spec, prompt, outBase, cmds) {
   if (study.cleanRun?.freshConfig) {
     const configDir = `${outBase}.claude`, home = `${outBase}.home`;
     for (const d of [configDir, home]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d, { recursive: true }); }
-    env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+    env = { ...env, HOME: home, CLAUDE_CONFIG_DIR: configDir, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
     args.push('--strict-mcp-config');
   }
   return { cmd: cmds.claude[0], args: [...cmds.claude.slice(1), ...args], env, parse: (out) => JSON.parse(out), timeoutSec: spec.timeoutSec };
 }
 
 function session(study, copy, spec, prompt, outBase, cmds) {
+  fs.rmSync(`${outBase}.review.jsonl`, { force: true }); // of an earlier, failed try of this run
   const p = agentProcess(study, spec, prompt, outBase, cmds);
   const start = Date.now();
   return new Promise((resolve) => {
@@ -130,6 +132,8 @@ export function ignoredCatches(log, left) {
   const seen = new Set(log.split('\n').filter(Boolean).map((l) => { const e = JSON.parse(l); return `${e.ruleId}|${e.file}`; }));
   return left.filter((b) => seen.has(`${b.ruleId}|${b.file}`)).length;
 }
+
+const countLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).length : 0);
 
 const usageOf = (j) => {
   const u = j?.usage ?? {};
@@ -233,6 +237,7 @@ async function runOne(study, run, cmds, log, { first = true, versions = null } =
     changedFiles: final.changedFiles,
     hookCatches,
     ignoredCatches: ignoredCatches(loopLog, afterTask.findings),
+    reviews: countLines(path.join(run.dir, 'task.review.jsonl')), // reviews that an arm's Stop hook asked for
     build,
     startedAt,
     modelIds: modelIdsOf(task.json, run.spec),

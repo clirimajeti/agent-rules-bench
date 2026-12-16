@@ -535,3 +535,20 @@ test('a clean run also refuses a .claude/CLAUDE.md above the workdir, a normal r
     assert.throws(() => assertNoClaudeMemoryAbove(inHome, { strict: true }), /lies above/);
   }
 });
+
+test('results names another results folder, and a hook of the arm sees which session it runs in', async (t) => {
+  const { file } = setup(t, { results: 'results-pilot', repeats: 1, build: undefined, arms: [{ id: 'prose', setup: 'arms/prose.sh', fix: true }] });
+  const study = loadStudy(file);
+  assert.equal(path.basename(study.resultsDir), 'results-pilot');
+  prepareStudy(study, () => {});
+  t.after(() => { delete process.env.FAKE_REVIEW; });
+  process.env.FAKE_REVIEW = '1';
+  const stale = path.join(study.resultsDir, 'prose-sonnet-T1-1');
+  fs.mkdirSync(stale, { recursive: true });
+  fs.writeFileSync(path.join(stale, 'task.review.jsonl'), '{}\n{}\n');
+  const [r] = await runStudy(study, { claudeCmd: ['node', FAKE_CLAUDE], log: () => {} });
+  assert.equal(r.fixed, true);
+  assert.equal(r.reviews, 1, 'the stale log is gone, and only the task session counts');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(stale, 'fix.review.jsonl'), 'utf8')).session, 'fix');
+  assert.ok(validateStudy({ ...JSON.parse(fs.readFileSync(file, 'utf8')), results: '../x' }, path.dirname(file)).some((e) => /results must be/.test(e)));
+});

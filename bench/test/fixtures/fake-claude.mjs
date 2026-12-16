@@ -15,6 +15,8 @@ if (process.env.FAKE_SEEN) {
     noMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === '1', strictMcp: process.argv.includes('--strict-mcp-config') }) + '\n');
   fs.writeFileSync('build.out', 'stale');
 }
+// FAKE_REVIEW: log like a Stop hook of an arm does
+if (process.env.FAKE_REVIEW) fs.appendFileSync(`${process.env.BENCH_SESSION_OUT}.review.jsonl`, `${JSON.stringify({ session: process.env.BENCH_SESSION })}\n`);
 if (!fix && process.env.FAKE_HANG === '1') setInterval(() => {}, 1000); // a runaway session: never ends by itself
 else if (process.env.FAKE_LIMIT === '1') console.log(JSON.stringify({ is_error: true, subtype: 'success', result: "You've hit your 5-hour limit · resets 11:30am (Europe/Berlin)", num_turns: 1, total_cost_usd: 0 }));
 else console.log(JSON.stringify({ is_error: fix && process.env.FAKE_FIX_ERROR === '1', total_cost_usd: fix ? 0.05 : 0.1, num_turns: fix ? 2 : 3,

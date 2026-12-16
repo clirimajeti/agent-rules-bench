@@ -43,4 +43,5 @@ T1 and T2 read the root `AGENTS.md`; T3 and T4 also read `packages/nodes-base/AG
   The study modified n8n: the agent changed its code in every run, and the `rules` arm removed rule bullets from its instruction files.
   The study is non-commercial research, and the results are published free of charge.
 - No enterprise code is published: no task is in an `.ee` area, and `node check-ee.mjs results` must print nothing before results are published.
+- The rule texts in `plugin/conventions.mjs` are quoted word for word from n8n's instruction files. They are n8n's text under the Sustainable Use License, not under MIT.
 - The rest of this folder is under the repository's licenses: MIT for code, CC BY 4.0 for text.

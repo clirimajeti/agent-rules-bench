@@ -13,7 +13,7 @@ const isStrList = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => type
 export function validateStudy(s, studyDir) {
   const errs = [];
   if (!s || typeof s !== 'object' || Array.isArray(s)) return ['the study must be a JSON object'];
-  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed', 'cleanRun'];
+  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed', 'cleanRun', 'results'];
   for (const k of Object.keys(s)) if (!known.includes(k)) errs.push(`unknown key "${k}"`);
   if (typeof s.name !== 'string' || !NAME.test(s.name)) errs.push('name must be lowercase letters, digits and "-"');
   if (!s.repo || typeof s.repo.source !== 'string' || !s.repo.source) errs.push('repo.source must be a git URL or a local path');
@@ -94,6 +94,7 @@ export function validateStudy(s, studyDir) {
       if (c.freshConfig !== undefined && typeof c.freshConfig !== 'boolean') errs.push('cleanRun.freshConfig must be true or false');
     }
   }
+  if (s.results !== undefined && (typeof s.results !== 'string' || !NAME.test(s.results))) errs.push('results must be a folder name next to the study (lowercase letters, digits and "-")');
   if (s.seed !== undefined && !(Number.isInteger(s.seed) && s.seed >= 0)) errs.push('seed must be a non-negative integer');
   if (s.designRules !== undefined && !isStrList(s.designRules)) errs.push('designRules must be a non-empty list of rule ids');
   if (s.verify !== undefined) {
@@ -137,7 +138,7 @@ export function loadStudy(file) {
     studyFile,
     studyDir,
     workdir: path.resolve(studyDir, s.workdir ?? path.join(defaultWorkdirs(), s.name)),
-    resultsDir: path.join(studyDir, 'results'),
+    resultsDir: path.join(studyDir, s.results ?? 'results'), // a pilot names its own folder, so its runs never count as real ones
     baselineArm: s.baselineArm ?? s.arms[0].id,
     models: (s.models ?? ['sonnet']).map((m) => (typeof m === 'string' ? { id: m, agent: 'claude', model: m } : m)),
     repeats: s.repeats ?? 4,
