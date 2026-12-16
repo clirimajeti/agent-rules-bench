@@ -60,7 +60,7 @@ export const REPOS = {
 };
 
 const BUDGET_MS = 160 * 1000; // the loop's largest test budget
-const FULL_MS = 900 * 1000;
+const FULL_MS = 900 * 1000; // baselines; a mutant's full suite gets 4 times the slower baseline of each entry, at least 120 s
 const CMR = path.resolve(`${HOME}/dev_private/tools/skills/codemyrules/skills/codemyrules/scripts`);
 
 // ---- pure helpers (shared with the pilot's method) ---------------------------------------------------------------------
@@ -449,12 +449,12 @@ async function run(name, N) {
     save(state);
   }
   state.meta.n = N;
-  const fullSuite = () => {
+  const fullSuite = (limit = () => FULL_MS) => {
     const started = Date.now();
     const failures = [];
     const perEntry = {};
     for (const e of entries) {
-      const r = runEntry(REPO, e, {}, FULL_MS);
+      const r = runEntry(REPO, e, {}, limit(e));
       perEntry[e.cwd] = { ms: r.ms, files: r.report?.testResults?.length ?? null, tests: r.report?.numTotalTests ?? null, timedOut: r.timedOut, startError: r.startError ? r.startError.slice(-500) : null };
       if (r.report) failures.push(...parseReport(REPO, e, r.report).map(({ cwd, file, name: n }) => ({ cwd, file, name: n })));
     }
@@ -469,6 +469,7 @@ async function run(name, N) {
     log(`${b}: ${state[b].failures.length} failing in ${(state[b].ms / 1000).toFixed(0)} s`);
     save(state);
   }
+  const mutantFullMs = (e) => Math.max(120 * 1000, 4 * Math.max(state.baseline.perEntry[e.cwd].ms, state.baseline2.perEntry[e.cwd].ms));
   const k1 = new Set(state.baseline.failures.map(failureKey)), k2 = new Set(state.baseline2.failures.map(failureKey));
   const known = new Set([...k1, ...k2]);
   state.flaky = [...known].filter((k) => !(k1.has(k) && k2.has(k)));
@@ -517,7 +518,7 @@ async function run(name, N) {
           startError: r.startError ? r.startError.slice(-300) : null, fresh });
       }
       // (b) ground truth: the full suite of every entry
-      const full = fullSuite();
+      const full = fullSuite(mutantFullMs);
       const truth = full.failures.map(failureKey).filter((k) => !known.has(k));
       const truthSet = new Set(truth);
       const relatedFresh = new Set(related.flatMap((r) => r.fresh));
@@ -559,7 +560,7 @@ async function run(name, N) {
     }
     const r = m.result;
     log(`${m.id} ${m.kind} ${m.file}#${m.fn} ${m.from.trim()}->${m.to.trim()}: breaks=${r.breaks} (${r.truth.length} new) caught=${r.caught} caller=${r.caller}/${r.callerCaught}`
-      + `${r.relatedOnly.length ? ` relatedOnly=${r.relatedOnly.length}` : ''}${r.confirm ? ' MISS-CHECKED' : ''} related ${(r.allEntriesMs / 1000).toFixed(1)} s, full ${(r.fullMs / 1000).toFixed(0)} s`);
+      + `${r.fullProblems.length ? ` FULL-PROBLEM=${JSON.stringify(r.fullProblems.map((p) => [p.cwd, p.timedOut, !!p.startError]))}` : ''}${r.relatedTimedOut ? ' RELATED-TIMEOUT' : ''}${r.relatedOnly.length ? ` relatedOnly=${r.relatedOnly.length}` : ''}${r.confirm ? ' MISS-CHECKED' : ''} related ${(r.allEntriesMs / 1000).toFixed(1)} s, full ${(r.fullMs / 1000).toFixed(0)} s`);
     save(state);
   }
   state.summary = summarize(state.mutants.filter((m) => m.result), state.baseline.ms);
@@ -583,6 +584,8 @@ export function summarize(done, baselineMs = null) {
     caller: { ...stat(callers), callerTestCaught: callers.filter((m) => m.result.callerCaught).length },
     relatedMs: { median: pct(ms, 0.5), p90: pct(ms, 0.9), max: Math.max(...ms) },
     fullMs: { median: pct(done.map((m) => m.result.fullMs), 0.5), baseline: baselineMs },
+    // a mutant whose full suite ran out of time (a hang) has no report and so no new failures: not a break, listed here
+    hangs: done.filter((m) => m.result.fullProblems?.some((p) => p.timedOut)).map((m) => ({ id: m.id, file: m.file, fn: m.fn, breaks: m.result.breaks, relatedTimedOut: m.result.relatedTimedOut })),
     misses: breaks.filter((m) => !(m.result.caught ?? m.result.caughtAny)).map((m) => ({ id: m.id, file: m.file, fn: m.fn, barrel: !!m.barrel, confirm: m.result.confirm })),
   };
 }
