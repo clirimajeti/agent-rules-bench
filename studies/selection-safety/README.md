@@ -73,6 +73,70 @@ The full run is sized to test it: at least 300 confirmed breaks in total (the pi
 - bulletproof-react needs `cp .env.example .env` per app, as its READMEs say; the `.env` files are ignored by git.
 - No suite needs a network, Docker or a database (all were run once before the decision rule was written, to check this).
 
+## Full run results (2026-12-17)
+
+### Decision
+
+By the rule as written: **not rejected, not confirmed.**
+The pool has 309 confirmed breaks and the related runs caught 307 of them.
+Point safety is 0.994 (at or above 0.98), but the Wilson 95% lower bound is 0.977, just below 0.98.
+No repo is below 0.95 (Formbricks, pilot and full run together, is 105 of 107, 0.981).
+
+Both misses are one known flaky test, not a selection gap (sensitivity check, made after the run and not part of the rule):
+
+- The two missed mutants, m009 (`packages/surveys/src/lib/utils.ts#isFulfilled`) and m097 (`packages/api-v3-schemas/scripts/build.ts#REPO_ROOT`), each had one new failure, the same test: `docker/__tests__/formbricks-script.test.ts` "rejects a missing PostgreSQL password".
+- That test imports nothing from the repo. It runs `docker/formbricks.sh` and `docker compose` with 20 s timeouts, so neither mutated file can change its result, and no import-based selection can reach it.
+- The pilot already listed it as flaky (see Pilot results).
+- Run alone 10 times on the clean workdir, without any mutant, it failed 2 times.
+- The confirm step ran it once with and once without the mutant, and both times it failed and passed the "right" way by chance.
+- With this test counted as flaky, the pool is 307 of 307, Wilson 95% interval 0.988 to 1.00, which would pass.
+
+The confirm step of the rule is too weak for a test that fails about 1 run in 5: one run with and one without the mutant labels it a break about 16% of the time.
+A next study should confirm a miss with several runs each way (for example 5 and 5) and write that into its rule before the first mutant.
+
+### Per repo
+
+| repo | runner | mutants | breaks | caught | Wilson 95% low | barrel caught | caller caught | related median / p90 | full suite median |
+|---|---|---|---|---|---|---|---|---|---|
+| Formbricks (pilot) | vitest | 30 | 21 | 21 | 0.845 | - | 10 / 10 | 19.4 s / 55.7 s | 138.9 s |
+| Formbricks | vitest | 110 | 86 | 84 | 0.919 | 18 / 18 | 50 / 52 | 16.0 s / 36.4 s | 130.8 s |
+| bulletproof-react | vitest | 31 | 13 | 13 | 0.772 | - | 13 / 13 | 5.1 s / 6.0 s | 13.5 s |
+| react-hook-form | jest | 33 | 29 | 29 | 0.883 | 5 / 5 | 25 / 25 | 4.0 s / 14.6 s | 4.1 s |
+| hatchet TypeScript SDK | jest | 60 | 38 | 38 | 0.908 | 14 / 14 | 34 / 34 | 12.7 s / 14.1 s | 10.0 s |
+| excalidraw | vitest | 220 | 122 | 122 | 0.969 | 71 / 71 | 104 / 104 | 40.2 s / 45.7 s | 43.0 s |
+| **pooled** | | **484** | **309** | **307** | **0.977** | **108 / 108** | **236 / 238** | | |
+
+- Every catch also landed inside one shared 160 s budget (307 of 307).
+- Barrel and `import *` paths: 108 of 108 caught; the gap the pilot could not sample does not show here.
+- Caller breaks (a failing test that is not the test named for the file): 236 of 238 caught; the 2 misses are the flaky test above.
+  In 229 of the 236 the caller test itself was among the caught failures.
+- Time: the related run is much faster than the full suite only in multi-entry repos (Formbricks about 8 times, bulletproof-react about 2.6 times).
+  In the three single-entry repos it takes about as long as the full suite, because the edited file reaches most test files through the import graph or the runner start-up dominates.
+
+### Hangs
+
+Three mutants made the code loop forever: react-hook-form m010 (`src/useForm.ts#useForm`), excalidraw m004 (`packages/sloppy/src/pathData/parser.ts#parsePath`) and m152.
+The full suite ran out of time, so there is no report and, by the rule, no break; they are listed apart.
+The related run also ran out of time on all three, so the loop would only have said "run the tests yourself".
+
+### Related-only failures
+
+Some related runs had a failure that the full suite did not have; this never changes a catch, but the agent would see a false failure.
+Re-run alone 10 times each on the clean workdir, without a mutant:
+
+- excalidraw m044: `excalidraw-app/tests/collabMessageFormat.test.tsx` ("sends a pointer and the change it made as one message") failed 7 of 10, flaky; `excalidraw-app/tests/collabJoin.test.tsx` passed 10 of 10.
+- excalidraw m047: `packages/excalidraw/tests/element/cropElement.test.tsx` ("Preserve aspect ratio") passed 10 of 10.
+
+The two that pass alone are probably timing tests that fail under the load of a related run of 100 or more files; this is not confirmed.
+
+### Limits of the full run
+
+- The confirm step is weak against flaky tests (see Decision); the sensitivity check was made after the run.
+- The planned hatchet frontend was replaced by the hatchet TypeScript SDK, because the loop does not run `node --test`.
+- Tests that run shell scripts or Docker (like `formbricks-script.test.ts`) import no source file, so no import-based selection can ever pick them for a code change.
+- The loop's flaky re-run is not simulated: a related run counts as caught on its first new failure.
+- Simple operator mutants, one function each; the full suite is the ground truth, so a break that no test detects is invisible to this study by design.
+
 ## Pilot setup
 
 - Script: [`bench/selection-safety.mjs`](../../bench/selection-safety.mjs), Node 22 ESM, no dependencies.
