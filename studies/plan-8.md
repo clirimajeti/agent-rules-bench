@@ -151,7 +151,7 @@ Decided by the author on 2026-12-17:
 
 - The review text is general and names no convention. A list would be a stronger baseline, but no team writes a review step for exactly the rules that are measured.
 - 96 runs per arm.
-- Three raters: the author and two software developers from outside the study, each labelling all 60 diffs (conditions under "The outside raters"). The final label is the majority. Two outside raters agreed on 2026-12-17: a senior software engineer (frontend and Node.js backend) with 11 years of experience, and a research associate who develops software in TypeScript, with 8 years of experience. Their names are not part of the plan.
+- Three raters: the author and two software developers from outside the study, each labelling all 60 diffs (conditions under "The outside raters"). The final label is the majority. Two outside raters agreed on 2026-12-17: a senior software engineer with 11 years of experience, and a research associate who develops software in TypeScript, with 8 years of experience. Their names are not part of the plan.
 
 ## Deviations
 
