@@ -142,6 +142,9 @@ macro('TaxCost', pct(D[0][1].cost.ratio)); macro('TaxCI', ci(D[0][1].cost.ci));
 
 // ---- What codemyrules built on its own (the generated arm), against the hand-written rules.
 const gen = run(ABL, 'generated', 'rules');
+const built = 'skill-eval/results-96a98b7';
+const buildCost = fs.readdirSync(built).flatMap((d) => (fs.statSync(path.join(built, d)).isDirectory() ? fs.readdirSync(path.join(built, d)).filter((f) => /^session(\.\d+)?\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(built, d, f), 'utf8')).total_cost_usd ?? 0) : [])).reduce((x, y) => x + y, 0);
+macro('GenBuildCost', `\\$${buildCost.toFixed(2)}`);
 macro('GenBreaks', `${gen.breaks.x1}/${gen.breaks.n1}`); macro('GenCost', pct(gen.cost.ratio)); macro('GenCI', ci(gen.cost.ci));
 
 // ---- Every Claude Code run with the feedback loop: production breaks after the task.
@@ -354,6 +357,18 @@ fs.writeFileSync(path.join(out, 'local.tex'), local.join('\n') + '\n');
     macro(`PSevenVerify${name}TTwo`, fail.filter((r) => r.task === 'T2').length);
   }
   fs.writeFileSync(path.join(out, 'plan7.tex'), ss.map((s) => `${MODEL[s.model]} & ${s.task} & ${s.x1}/${s.n1} & ${s.x2}/${s.n2} & ${p3(exactUpper([s]))} & ${pct(avg(s.y.map(total)) / avg(s.x.map(total)))} \\\\`).join('\n') + '\n');
+}
+
+// ---- Rule effort of Plan 7, and the run time of one lint check (bench/lint-time.mjs).
+{
+  const e = P6.ruleEffortCounts(S('n8n-conventions'));
+  macro('PSevenConventions', e.conventions); macro('PSevenLOC', e.loc); macro('PSevenCases', e.cases);
+  const t = JSON.parse(fs.readFileSync('studies/lint-time.json', 'utf8'));
+  const fb = t.studies['formbricks-conventions'], n8n = t.studies['n8n-conventions'];
+  const sec = (ms) => (ms / 1000).toFixed(2);
+  macro('LintFBFiles', fb.files); macro('LintNENFiles', n8n.files);
+  macro('LintFBMedian', sec(fb.medianMs)); macro('LintNENMedian', sec(n8n.medianMs));
+  macro('LintMax', sec(Math.max(fb.maxMs, n8n.maxMs))); macro('LintMachine', t.machine);
 }
 
 fs.writeFileSync(path.join(out, 'macros.tex'), macros.join('\n') + '\n');

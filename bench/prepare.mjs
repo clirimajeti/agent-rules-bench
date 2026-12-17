@@ -33,7 +33,7 @@ export function repoSource(study) {
 
 export function prepareStudy(study, log = console.log) {
   if (isLocal(study) && inside(study.workdir, repoSource(study))) throw new Error(`workdir ${study.workdir} lies inside the source repo ${repoSource(study)}; pick a workdir outside it`);
-  assertNoClaudeMemoryAbove(study.workdir);
+  assertNoClaudeMemoryAbove(study.workdir, { strict: Boolean(study.cleanRun?.freshConfig) });
   fs.mkdirSync(study.workdir, { recursive: true });
   for (const arm of study.arms) for (const agent of agentsOf(study)) {
     const dest = copyPath(study, arm.id, agent);

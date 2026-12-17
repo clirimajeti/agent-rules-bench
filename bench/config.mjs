@@ -13,7 +13,7 @@ const isStrList = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => type
 export function validateStudy(s, studyDir) {
   const errs = [];
   if (!s || typeof s !== 'object' || Array.isArray(s)) return ['the study must be a JSON object'];
-  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed'];
+  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed', 'cleanRun', 'results'];
   for (const k of Object.keys(s)) if (!known.includes(k)) errs.push(`unknown key "${k}"`);
   if (typeof s.name !== 'string' || !NAME.test(s.name)) errs.push('name must be lowercase letters, digits and "-"');
   if (!s.repo || typeof s.repo.source !== 'string' || !s.repo.source) errs.push('repo.source must be a git URL or a local path');
@@ -84,6 +84,17 @@ export function validateStudy(s, studyDir) {
     if (s.build?.timeoutSec !== undefined && !(Number.isInteger(s.build.timeoutSec) && s.build.timeoutSec > 0)) errs.push('build.timeoutSec must be a positive integer');
   }
   if (s.sequence !== undefined && typeof s.sequence !== 'boolean') errs.push('sequence must be true or false');
+  if (s.cleanRun !== undefined) {
+    const c = s.cleanRun;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) errs.push('cleanRun must be an object');
+    else {
+      for (const k of Object.keys(c)) if (!['keep', 'beforeRun', 'freshConfig'].includes(k)) errs.push(`unknown key "cleanRun.${k}"`);
+      if (c.keep !== undefined && !(Array.isArray(c.keep) && c.keep.every((x) => typeof x === 'string' && x))) errs.push('cleanRun.keep must be a list of paths');
+      if (c.beforeRun !== undefined && !isStrList(c.beforeRun)) errs.push('cleanRun.beforeRun must be a command as a list of strings');
+      if (c.freshConfig !== undefined && typeof c.freshConfig !== 'boolean') errs.push('cleanRun.freshConfig must be true or false');
+    }
+  }
+  if (s.results !== undefined && (typeof s.results !== 'string' || !NAME.test(s.results))) errs.push('results must be a folder name next to the study (lowercase letters, digits and "-")');
   if (s.seed !== undefined && !(Number.isInteger(s.seed) && s.seed >= 0)) errs.push('seed must be a non-negative integer');
   if (s.designRules !== undefined && !isStrList(s.designRules)) errs.push('designRules must be a non-empty list of rule ids');
   if (s.verify !== undefined) {
@@ -127,7 +138,7 @@ export function loadStudy(file) {
     studyFile,
     studyDir,
     workdir: path.resolve(studyDir, s.workdir ?? path.join(defaultWorkdirs(), s.name)),
-    resultsDir: path.join(studyDir, 'results'),
+    resultsDir: path.join(studyDir, s.results ?? 'results'), // a pilot names its own folder, so its runs never count as real ones
     baselineArm: s.baselineArm ?? s.arms[0].id,
     models: (s.models ?? ['sonnet']).map((m) => (typeof m === 'string' ? { id: m, agent: 'claude', model: m } : m)),
     repeats: s.repeats ?? 4,
@@ -135,6 +146,7 @@ export function loadStudy(file) {
     allowedTools: s.allowedTools ?? DEFAULT_TOOLS,
     designRules: s.designRules ?? [],
     sequence: s.sequence ?? false,
+    cleanRun: s.cleanRun ? { ...s.cleanRun, beforeRun: s.cleanRun.beforeRun && sub(s.cleanRun.beforeRun) } : undefined,
     arms: s.arms.map((a) => ({ ...a, setup: a.setup ? path.resolve(studyDir, a.setup) : undefined, fix: a.fix ?? false })),
     eval: s.eval.map((e) => ({ ...e, command: sub(e.command), tier: 'full' })),
     fix: s.fix ? { ...s.fix, ruleText: s.fix.ruleText ? path.resolve(studyDir, s.fix.ruleText) : undefined } : undefined,
@@ -157,14 +169,21 @@ export function defaultWorkdirs() {
 
 // The first CLAUDE.md or CLAUDE.local.md in the workdir or any folder above it, or null.
 // AGENTS.md too: other agents (pi, opencode) load it from the folders above the working directory.
-export function claudeMemoryAbove(dir) {
+// With strict, also .claude/CLAUDE.md: Claude Code loads it from every folder above as project memory, including
+// ~/.claude/CLAUDE.md for a workdir inside the home folder. Without strict that one file is left out, since a normal
+// session loads it as the user's memory anyway; a clean run (cleanRun.freshConfig) must not see it at all.
+export function claudeMemoryAbove(dir, { strict = false } = {}) {
+  const userMemory = path.join(os.homedir(), '.claude', 'CLAUDE.md');
   for (let d = path.resolve(dir); ; d = path.dirname(d)) {
-    for (const f of ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md']) if (fs.existsSync(path.join(d, f))) return path.join(d, f);
+    for (const f of ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', path.join('.claude', 'CLAUDE.md')]) {
+      const file = path.join(d, f);
+      if (fs.existsSync(file) && (strict || file !== userMemory)) return file;
+    }
     if (path.dirname(d) === d) return null;
   }
 }
 
-export function assertNoClaudeMemoryAbove(workdir) {
-  const found = claudeMemoryAbove(workdir);
+export function assertNoClaudeMemoryAbove(workdir, opts) {
+  const found = claudeMemoryAbove(workdir, opts);
   if (found) throw new Error(`${found} lies above the workdir ${workdir}, so every session would load it as project memory; use a workdir outside that folder ("workdir" in study.json, or BENCH_WORKDIRS)`);
 }
