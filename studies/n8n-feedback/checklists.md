@@ -1,6 +1,6 @@
 # Requirement checklists (Plan 8, draft for the author's approval)
 
-Two raters judge the same 60 diffs against these lists, without the arm.
+Three raters judge the same 60 diffs against these lists, without the arm; the final answer per item is the majority.
 Each item is a requirement that the task prompt states; nothing is added from the rater's own taste.
 Answer `yes`, `no` or `unclear` for each item.
 `unclear` counts as not met and is also reported on its own.

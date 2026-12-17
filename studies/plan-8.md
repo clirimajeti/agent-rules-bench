@@ -99,16 +99,20 @@ Descriptive, with 95% intervals and without a test decision:
 
 ## Measurement checks
 
-- 60 diffs, 15 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by the author and by a second rater (see below). Agreement is reported as raw agreement and Cohen's kappa.
+- 60 diffs, 15 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by three raters: the author and two outside raters (see below).
+- Agreement is reported as Krippendorff's alpha over the three raters, and as raw agreement and Cohen's kappa for each of the three pairs.
+- The final label of each item is the majority of the three. When all three answers differ (`yes`, `no`, `unclear`), the item counts as `unclear`.
 
-### The second rater
+### The outside raters
 
-- A software developer who reads TypeScript in a large codebase, and who did not take part in the design of the study.
-- The rater does not read this plan, the paper or the hypotheses, and is not told which result is expected.
+Two outside raters label all 60 diffs, under the same conditions:
+
+- Each is a software developer who reads TypeScript in a large codebase, and who did not take part in the design of the study.
+- A rater does not read this plan, the paper or the hypotheses, and is not told which result is expected.
 - The sheets hide the arm.
-- Before the 60 diffs, the rater labels 3 to 5 practice diffs from Plan 7 together with the author, so that both read the conventions the same way. The practice diffs are not among the 60.
-- Both raters label alone, and do not discuss a diff before both are done. The agreement is reported from the labels before any discussion; disagreements are then settled by discussion, and the settled labels are reported as well.
-- The paper describes the rater by role and experience, not by name. The rater is not paid by result.
+- Before the 60 diffs, each rater labels 3 to 5 practice diffs from Plan 7 together with the author, so that all read the conventions the same way. The practice diffs are not among the 60.
+- All three raters label alone, and do not discuss a diff before all are done. Agreement and the majority labels come from these labels; no label is changed after a discussion.
+- The paper describes the raters by role and experience, not by name. No rater is paid by result.
 - Every finding of the checkers is labelled as correct or false.
 - `UserError` in node code is counted separately, since Plan 7 showed that the checker misses it.
 
@@ -118,7 +122,7 @@ Type checks and existing tests do not show whether the new feature works.
 The prompts leave the names of endpoints, parameters and methods open, so one automatic test cannot run on every diff.
 Instead, each task gets a checklist of the requirements that its prompt states, for example for T3: rejects an empty list; rejects an ID that is not a number; sets the status for all given IDs; returns one item per submission; says for each whether it was updated.
 The checklists are fixed before registration.
-The same 60 diffs are judged against them, without the arm, by the same two people.
+The same 60 diffs are judged against them, without the arm, by the same three raters, with the same majority rule.
 The share of met requirements is reported per arm with its interval, without a test.
 
 ## Reporting
@@ -137,7 +141,7 @@ The pilot gives the real numbers.
 
 1. Done: the `cleanRun` option of the harness, the four arms with tests, the analysis `bench/plan8.mjs`.
 2. The author approves the requirement checklists (`n8n-feedback/checklists.md`).
-3. Write the label sheets for two raters and their analysis (agreement, kappa, met requirements).
+3. Write the label sheets for three raters and their analysis (Krippendorff's alpha, pairwise kappa, majority labels, met requirements).
 4. Pilot: 1 run per arm, model and task (32 runs, not analysed). Check that the review hook fires exactly once per session and that the turn cap is high enough.
 5. Register on OSF (the author submits).
 
@@ -147,7 +151,7 @@ Decided by the author on 2026-12-17:
 
 - The review text is general and names no convention. A list would be a stronger baseline, but no team writes a review step for exactly the rules that are measured.
 - 96 runs per arm.
-- The second rater is a software developer from outside the study (conditions under "The second rater"). Open: who it is. The person must agree before registration, because the measurement checks depend on it.
+- Three raters: the author and two software developers from outside the study, each labelling all 60 diffs (conditions under "The outside raters"). The final label is the majority. Open: who the two are. Both must agree before registration, because the measurement checks depend on them.
 
 ## Deviations
 
