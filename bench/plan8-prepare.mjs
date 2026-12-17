@@ -6,7 +6,7 @@
 //        rater-1.html, rater-2.html, rater-3.html   one page per rater: the same 60 diffs (12 per arm, drawn with the
 //                                                   study seed, in a seeded order, arm hidden), each with the
 //                                                   conventions in scope of its files and the checklist of its task
-//        practice.html                              4 diffs of Plan 7, one per task, labelled together with the author
+//        practice.html                              3 diffs of Plan 7, one per task that Plan 7 shares (T1, T3, T4), labelled together with the author
 //        diffs/<code>.patch                         the 60 diffs, for the record
 //        findings.csv, findings.md                  every checker finding, labelled correct or false by the author
 //                                                   (node bench/label-server.mjs --dir studies/plan-8-labels)
@@ -48,8 +48,9 @@ export function draw(runs, seed = SEED, perArm = PER_ARM) {
 }
 
 // The practice diffs: one Plan 7 diff per task, drawn with the seed from the diffs of Plan 7's own labels.
-export function practiceCodes(plan7Key, seed = SEED) {
-  const codes = Object.entries(plan7Key.diffs).map(([code, d]) => ({ code, task: taskOf(d.run) }));
+// tasks: only these (the tasks whose prompt Plan 8 kept; T2 is a new task).
+export function practiceCodes(plan7Key, tasks = null, seed = SEED) {
+  const codes = Object.entries(plan7Key.diffs).map(([code, d]) => ({ code, task: taskOf(d.run) })).filter((c) => !tasks || tasks.includes(c.task));
   return [...new Set(codes.map((c) => c.task))].sort().map((t) => shuffle(codes.filter((c) => c.task === t).map((c) => c.code).sort(), seed)[0]);
 }
 
@@ -92,14 +93,16 @@ export async function main({ studyFile = STUDY, force = false } = {}) {
   for (const r of RATERS) fs.writeFileSync(path.join(LABELS, `rater-${r}.html`), sheetHtml({ rater: r, practice: false, diffs, conventions: text, checklists }));
 
   const plan7Key = JSON.parse(fs.readFileSync(path.join(PLAN7_LABELS, 'key.json'), 'utf8'));
-  const practice = practiceCodes(plan7Key).map((c, i) => {
+  const lintOk = (p) => p.replace('Do not run tests, lint or the app.', 'Do not run tests or the app.');
+  const kept = JSON.parse(fs.readFileSync(path.join(CHECKERS, 'study.json'), 'utf8')).tasks.filter((t) => lintOk(t.prompt) === prompts[t.id]).map((t) => t.id);
+  const practice = practiceCodes(plan7Key, kept).map((c, i) => {
     const patch = fs.readFileSync(path.join(PLAN7_LABELS, 'diffs', `${c}.patch`), 'utf8'), task = taskOf(plan7Key.diffs[c].run);
     return { code: `P${i + 1}`, task, prompt: prompts[task], patch, conventions: inScope(patch) };
   });
   fs.writeFileSync(path.join(LABELS, 'practice.html'), sheetHtml({ rater: 'practice', practice: true, diffs: practice, conventions: text, checklists }));
 
   fs.writeFileSync(keyFile, JSON.stringify(key, null, 2) + '\n');
-  return { diffs: diffs.length, practice: practiceCodes(plan7Key).map((c, i) => `P${i + 1} = Plan 7 ${c}`), findings: findings.findings, keyFile };
+  return { diffs: diffs.length, practice: practiceCodes(plan7Key, kept).map((c, i) => `P${i + 1} = Plan 7 ${c}`), findings: findings.findings, keyFile };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

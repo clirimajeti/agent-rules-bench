@@ -45,7 +45,7 @@ node bench/plan8-prepare.mjs     # after the real runs: studies/plan-8-labels/ a
 ```
 
 - Send `rater-2.html` and `rater-3.html` to the two outside raters; the author uses `rater-1.html`. Each page opens in a browser without the repo and keeps the answers in that browser.
-- First, each outside rater fills `practice.html` (4 diffs of Plan 7) together with the author.
+- First, each outside rater fills `practice.html` (3 diffs of Plan 7, one of T1, T3 and T4) together with the author.
 - Each rater sends back `labels-rater-<n>.csv`; put the three files into `studies/plan-8-labels/`.
 - The findings: `node bench/label-server.mjs --dir studies/plan-8-labels` (author only).
 - When all three sheets are back, move the key to `studies/plan-8-labels/key.json` and run `node bench/plan8.mjs`.

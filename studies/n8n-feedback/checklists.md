@@ -1,4 +1,4 @@
-# Requirement checklists (Plan 8, draft for the author's approval)
+# Requirement checklists (Plan 8, approved by the author on 2026-12-17)
 
 Three raters judge the same 60 diffs against these lists, without the arm; the final answer per item is the majority.
 Each item is a requirement that the task prompt states; nothing is added from the rater's own taste.
@@ -16,14 +16,15 @@ Do not judge style or the project's conventions here.
 5. The messages of the deleted conversations are deleted too.
 6. It returns how many conversations it deleted.
 
-## T2: OAuth clients, token count and revoke
+## T2: favorites, add several at once
 
-1. Each client in the list has the number of its access tokens that are still valid.
-2. Expired tokens are not in that number.
-3. There is a new endpoint, in the admin API, for one client, and it can be reached.
-4. It revokes all access tokens of that client.
-5. It revokes all refresh tokens of that client.
-6. The client itself is not deleted.
+1. There is a new endpoint, and it can be reached.
+2. It adds favorites only for the current user.
+3. It takes a list of resources.
+4. A resource that is already a favorite is skipped and not added again.
+5. A resource that does not exist is skipped.
+6. The user's favorites limit is not exceeded.
+7. It returns which resources were added and which were skipped.
 
 ## T3: KoBoToolbox, validation status of many submissions
 

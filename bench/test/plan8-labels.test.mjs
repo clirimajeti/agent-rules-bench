@@ -29,7 +29,7 @@ test('majority of three; all different or no majority is unclear', () => {
 
 test('the checklists of Plan 8 parse, one list per task', () => {
   const c = parseChecklists(fs.readFileSync(path.join(ROOT, 'studies', 'n8n-feedback', 'checklists.md'), 'utf8'));
-  assert.deepEqual(Object.fromEntries(Object.entries(c).map(([t, xs]) => [t, xs.length])), { T1: 6, T2: 6, T3: 7, T4: 6 });
+  assert.deepEqual(Object.fromEntries(Object.entries(c).map(([t, xs]) => [t, xs.length])), { T1: 6, T2: 7, T3: 7, T4: 6 });
   assert.equal(c.T3[2], 'An empty list is rejected.');
 });
 
@@ -52,11 +52,12 @@ test('the draw: 12 runs per arm, 60 codes, the same every time, and it refuses t
   assert.throws(() => draw(runs.slice(9)), /prose: only 11 finished runs/);
 });
 
-test('practice: one Plan 7 diff per task', () => {
+test('practice: one Plan 7 diff per task, only for tasks whose prompt Plan 8 kept', () => {
   const key = { diffs: { N01: { run: 'rules-haiku-T1-7' }, N02: { run: 'prose-haiku-T2-2' }, N03: { run: 'prose-haiku-T2-4' }, N04: { run: 'prose-sonnet-T3-1' }, N05: { run: 'rules-sonnet-T4-3' } } };
   const p = practiceCodes(key);
   assert.equal(p.length, 4);
   assert.ok(['N02', 'N03'].includes(p[1]));
+  assert.deepEqual(practiceCodes(key, ['T1', 'T3', 'T4']), ['N01', 'N04', 'N05']);
 });
 
 const checklists = { T1: ['a', 'b'], T2: ['c'] };

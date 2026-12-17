@@ -18,7 +18,19 @@ A third new arm asks whether lint rules help without the hook: the rules are in 
 
 ## Project, conventions and tasks
 
-Unchanged from [plan-7.md](plan-7.md): n8n at `c08ba2dd33b2955577971e0e210c77c66ca7bd7e`, the same six maintainer-written conventions, the same checkers, the same four task prompts (except that they now allow lint, see Design), the same verify steps, and the same license rules.
+Unchanged from [plan-7.md](plan-7.md): n8n at `c08ba2dd33b2955577971e0e210c77c66ca7bd7e`, the same six maintainer-written conventions, the same checkers, the same verify steps, and the same license rules.
+T1, T3 and T4 have the task prompts of Plan 7 (except that they now allow lint, see Design).
+T2 is new.
+
+T2 of Plan 7 (OAuth clients, token count and revoke) is replaced, because authentication is a less common feature, and because it gave almost no violations in Plan 7 (prose 1 of 16 runs).
+The new T2 is in `packages/cli/src/modules/favorites`, outside every `.ee` area.
+The same four rules apply there as in T1: repositories-compose, no-manager-in-business-logic, no-as-cast and shared-helpers.
+The nearby code already breaks one of them: `UserFavoriteRepository extends Repository<UserFavorite>`.
+The prompt names only the feature:
+
+> In packages/cli, in favorites, add an endpoint that adds several favorites for the current user at once. It takes a list of resources; resources that are already favorites or that do not exist are skipped, and the user's favorites limit must not be exceeded. Return which resources were added and which were skipped. Do not run tests or the app.
+
+T2 results are not comparable with Plan 7.
 
 ## Arms
 
@@ -132,7 +144,7 @@ Two outside raters label all 60 diffs, under the same conditions:
 - Each is a software developer who reads TypeScript in a large codebase, and who did not take part in the design of the study.
 - A rater does not read this plan, the paper or the hypotheses, and is not told which result is expected.
 - The sheets hide the arm.
-- Before the 60 diffs, each rater labels 3 to 5 practice diffs from Plan 7 together with the author, so that all read the conventions the same way. The practice diffs are not among the 60.
+- Before the 60 diffs, each rater labels 3 practice diffs from Plan 7 (one of T1, T3 and T4) together with the author, so that all read the conventions the same way. The practice diffs are not among the 60.
 - All three raters label alone, and do not discuss a diff before all are done. Agreement and the majority labels come from these labels; no label is changed after a discussion.
 - The paper describes the raters by role and experience, not by name. No rater is paid by result.
 - Every finding of the checkers is labelled as correct or false by the author, as in Plan 7.
@@ -163,7 +175,7 @@ The pilot gives the real numbers.
 ## Before registration
 
 1. Done: the `cleanRun` option of the harness, the five arms with tests, the analysis `bench/plan8.mjs`. The setup of `rules_nohook` was run end to end on a full n8n copy: `pnpm lint` passes before the change, and reports a new `as` cast in nodes-base (19 seconds) and a new `.manager` call in cli (24 seconds).
-2. The author approves the requirement checklists (`n8n-feedback/checklists.md`).
+2. Done: the author approved the requirement checklists (`n8n-feedback/checklists.md`) on 2026-12-17, with T2 replaced by the favorites task.
 3. Done: the label sheets for three raters and their analysis (`bench/plan8-prepare.mjs`, `bench/plan8-labels.mjs`): one page per rater that opens in any browser without the repo, and Krippendorff's alpha, pairwise kappa, majority labels and met requirements in `bench/plan8.mjs`.
 4. Pilot: 1 run per arm, model and task (40 runs, not analysed). Check that the review hook fires exactly once per session, that the turn cap is high enough, that `pnpm lint` works in every copy after the reset, and how long the install and the reset take.
 5. Register on OSF (the author submits).
@@ -179,6 +191,8 @@ Decided by the author on 2026-12-17:
 - The prompts of every arm allow lint, and n8n is installed in every copy.
 - The old violations are suppressed with ESLint's bulk suppressions, as a team does when it adds a rule to code that breaks it.
 - 12 diffs per arm for the hand labels, so that the raters still label 60.
+- T2 of Plan 7 (OAuth) is replaced by a favorites task, a more common feature. Its checklist has seven items.
+- The checklists of T1, T3 and T4 are approved as written.
 
 ## Deviations
 
