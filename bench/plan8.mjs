@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The analysis of Plan 8 (studies/plan-8.md): n8n with prose, prose plus a self-review, prose plus the lint loop, and
-// rules. Writes studies/plan-8-results.md. Seeded. It reuses the statistics of Plans 6 and 7.
+// The analysis of Plan 8 (studies/plan-8.md): n8n with prose, prose plus a self-review, prose plus the lint loop,
+// rules, and rules in n8n's own lint without hook or pointers. Writes studies/plan-8-results.md. Seeded. It reuses the statistics of Plans 6 and 7.
 // The hand labels of the three raters (bench/plan8-labels.mjs) are added once all three sheets and the key are there.
 //
 //   node bench/plan8.mjs [--study file.json] [--out file.md]
@@ -14,14 +14,15 @@ import { clopperPearson, exactUpper } from './compare.mjs';
 import { mean } from './pool.mjs';
 import { costRatio, holm, verifyOk } from './plan6.mjs';
 import { labelSection, loadSheets, parseChecklists } from './plan8-labels.mjs';
+import { readJsonl, transcriptIndex } from './plan6-prepare.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 export const STUDY = path.join(ROOT, 'studies', 'n8n-feedback', 'study.json');
-export const ARMS = ['prose', 'prose_review', 'prose_lint', 'rules'];
+export const ARMS = ['prose', 'prose_review', 'prose_lint', 'rules', 'rules_nohook'];
 export const MODELS = ['sonnet', 'haiku'];
 // [id, arm expected to violate more, the other arm]
-export const HYPOTHESES = [['H19', 'prose', 'prose_lint'], ['H20', 'prose_review', 'prose_lint']];
-const DESCRIPTIVE = [['prose', 'prose_review'], ['prose_lint', 'rules'], ['prose', 'rules']];
+export const HYPOTHESES = [['H19', 'prose', 'prose_lint'], ['H20', 'prose_review', 'prose_lint'], ['H21', 'prose', 'rules_nohook']];
+const DESCRIPTIVE = [['prose', 'prose_review'], ['prose_lint', 'rules'], ['prose', 'rules'], ['rules_nohook', 'rules']];
 const ALPHA = 0.05, SEED = 20261217;
 
 // Primary outcome: a finding of a study rule; a linter error (a syntax error) is not a rule break.
@@ -59,6 +60,31 @@ export function problems(runs, study) {
   return out;
 }
 
+// How the agent used lint in its task session, from the transcript: Bash calls that run a linter, and whether one of
+// their results named one of the six rules (n8n-conventions/<id>, the rule names of rules_nohook).
+const LINT = /\b(lint|eslint|oxlint)\b/;
+export function lintUse(entries) {
+  const ids = new Set();
+  let sawRule = false;
+  for (const e of entries) for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
+    if (b.type === 'tool_use' && b.name === 'Bash' && LINT.test(String(b.input?.command ?? ''))) ids.add(b.id);
+    if (b.type === 'tool_result' && ids.has(b.tool_use_id) && JSON.stringify(b.content ?? '').includes('n8n-conventions/')) sawRule = true;
+  }
+  return { lint: ids.size, sawRule };
+}
+
+// r.lintUse for every run whose task transcript is found (a clean session keeps it in its run folder)
+export function addLintUse(runs, study) {
+  const idx = transcriptIndex([{ study, runs }]);
+  for (const r of runs) {
+    try {
+      const f = idx.get(JSON.parse(fs.readFileSync(path.join(study.resultsDir, r.id, 'task.json'), 'utf8')).session_id);
+      if (f) r.lintUse = lintUse(readJsonl(f));
+    } catch { /* no task.json: a failed session */ }
+  }
+  return runs;
+}
+
 const p3 = (p) => (p < 0.001 ? '<0.001' : p.toFixed(3));
 const pct = (r) => { const v = Math.round((r - 1) * 100); return v === 0 ? '0%' : `${v > 0 ? '+' : ''}${v}%`; };
 const withCi = (k, n) => { if (!n) return '-'; const [lo, hi] = clopperPearson(k, n); return `${k}/${n} (${(lo * 100).toFixed(0)}-${(hi * 100).toFixed(0)}%)`; };
@@ -75,7 +101,7 @@ export function analyse(runs, study, labels = null) {
 
   const tests = HYPOTHESES.map(([id, a, b]) => { const ss = strata(ok, a, b); return { id, a, b, ss, p: exactUpper(ss) }; });
   const adj = holm(Object.fromEntries(tests.map((t) => [t.id, t.p])));
-  out.push('## Confirmatory: violating runs (exact conditional CMH, one-sided; Holm, family-wise alpha 0.05)', '', '| hypothesis | more violating | less violating | p | Holm-adjusted p | supported |', '|---|---|---|---|---|---|');
+  out.push('## Confirmatory: violating runs (exact conditional CMH, one-sided; Holm over H19 to H21, family-wise alpha 0.05)', '', '| hypothesis | more violating | less violating | p | Holm-adjusted p | supported |', '|---|---|---|---|---|---|');
   for (const t of tests) out.push(`| ${t.id} | ${t.a} ${withCi(sum(t.ss, 'x1'), sum(t.ss, 'n1'))} | ${t.b} ${withCi(sum(t.ss, 'x2'), sum(t.ss, 'n2'))} | ${p3(t.p)} | ${p3(adj[t.id])} | ${adj[t.id] <= ALPHA ? 'yes' : 'no'} |`);
 
   out.push('', '## Every stratum: violating runs', '', ...head(['model', 'task']));
@@ -101,6 +127,12 @@ export function analyse(runs, study, labels = null) {
     out.push(`| ${[a, rs.length, n((r) => r.capped), n(violating), n((r) => r.breaksAfterTask > 0 && !violating(r)), n((r) => r.breaksFinal > 0), n((r) => r.hookCatches > 0), n((r) => r.ignoredCatches > 0), mean(rs.map((r) => r.turns)).toFixed(1), `$${mean(rs.map((r) => r.taskCost + r.fixCost)).toFixed(3)}`, v.length ? withCi(v.filter(Boolean).length, v.length) : 'not verified'].join(' | ')} |`);
   }
 
+  out.push('', '## Lint in the task session (from the transcripts)', '', '| arm | transcripts | ran lint (runs) | lint calls (mean) | a lint result named one of the six rules (runs) |', '|---|---|---|---|---|');
+  for (const a of ARMS) {
+    const rs = of(a).filter((r) => r.lintUse);
+    if (rs.length) out.push(`| ${a} | ${rs.length} | ${rs.filter((r) => r.lintUse.lint > 0).length} | ${mean(rs.map((r) => r.lintUse.lint)).toFixed(1)} | ${rs.filter((r) => r.lintUse.sawRule).length} |`);
+  }
+
   out.push('', '## Violating runs per convention', '', ...head(['convention']));
   for (const id of [...new Set(ok.flatMap((r) => ruleBreaks(r).map((f) => f.ruleId)))].sort()) out.push(`| ${id.replace('local/', '')} | ${ARMS.map((a) => of(a).filter((r) => ruleBreaks(r).some((f) => f.ruleId === id)).length).join(' | ')} |`);
   out.push('');
@@ -120,7 +152,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const opt = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : fallback; };
   const study = loadStudy(opt('--study', STUDY));
   const file = opt('--out', path.join(ROOT, 'studies', 'plan-8-results.md'));
-  const runs = loadResults(study.resultsDir);
+  const runs = addLintUse(loadResults(study.resultsDir), study);
   if (!runs.length) { console.error(`no results in ${study.resultsDir}`); process.exit(1); }
   fs.writeFileSync(file, analyse(runs, study, loadLabels()));
   console.log(`wrote ${file}`);

@@ -4,3 +4,4 @@ set -euo pipefail
 . "$BENCH_STUDY_DIR/arms/pin.sh"
 BENCH_STUDY_DIR="$CONV" bash "$CONV/arms/rules.sh"
 check_pin
+bash "$BENCH_STUDY_DIR/arms/install.sh"

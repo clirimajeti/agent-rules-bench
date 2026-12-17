@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { REVIEW } from './review-hook.mjs';
 import { loadStudy } from '../../bench/config.mjs';
 import { conventions } from '../n8n-conventions/plugin/conventions.mjs';
+import { PACKAGES, config, local } from './arms/rules-in-lint.mjs';
 
 const studyDir = path.dirname(fileURLToPath(import.meta.url));
 const SRC = process.env.N8N_SRC;
@@ -30,16 +31,31 @@ function repo(files) {
 // as prepare does: run the setup script, then commit
 function arm(id) {
   const dir = repo({ ...Object.fromEntries(FILES.map((f) => [f, read(SRC, f)])), [CODE]: 'export const a = (b: unknown) => b as string;\n' });
-  run('bash', [path.join(studyDir, 'arms', `${id}.sh`)], dir, { BENCH_STUDY_DIR: studyDir, BENCH_COPY: dir, BENCH_ARM: id });
+  run('bash', [path.join(studyDir, 'arms', `${id}.sh`)], dir, { BENCH_STUDY_DIR: studyDir, BENCH_COPY: dir, BENCH_ARM: id, BENCH_NO_INSTALL: '1' }); // the install and the lint part: the end-to-end check in the README
   commit(dir);
   return dir;
 }
 const docs = (dir) => FILES.map((f) => read(dir, f)).join('\0');
 
-test('prose, prose_review and prose_lint keep every instruction file as shipped; rules removes the blocks', { skip }, () => {
+test('prose, prose_review and prose_lint keep every instruction file as shipped; rules and rules_nohook remove the blocks, and only rules adds pointers', { skip }, () => {
   for (const id of ['prose', 'prose_review', 'prose_lint']) assert.equal(docs(arm(id)), docs(SRC), id);
-  const rules = arm('rules');
-  for (const c of conventions) for (const s of c.sources) assert.ok(!read(rules, s.file).includes(s.block), c.id);
+  const rules = arm('rules'), nohook = arm('rules_nohook');
+  for (const c of conventions) for (const s of c.sources) for (const dir of [rules, nohook]) assert.ok(!read(dir, s.file).includes(s.block), c.id);
+  assert.match(read(rules, 'AGENTS.md'), /## Enforced conventions/);
+  assert.equal(docs(nohook), docs(rules).replace(/\n## Enforced conventions\n\n[\s\S]*?\n(?=\0)/, ''), 'rules_nohook: the docs of rules without the pointer section');
+  assert.ok(!fs.existsSync(path.join(nohook, '.claude')), 'rules_nohook: no hook');
+});
+
+test('rules_nohook: each convention lands in the lint of the packages its files are in, tests left out', () => {
+  assert.equal(local('packages/cli/src/**/*.ts', 'packages/cli'), 'src/**/*.ts');
+  assert.equal(local('packages/**/*.ts', 'packages/@n8n/db'), '**/*.ts');
+  assert.equal(local('packages/cli/src/**/*.ts', 'packages/nodes-base'), null);
+  const rules = (dir) => [...config(PACKAGES.find((p) => p.dir === dir)).matchAll(/'n8n-conventions\/([a-z-]+)': 'error'/g)].map((m) => m[1]).sort();
+  assert.deepEqual(rules('packages/cli'), ['no-as-cast', 'no-manager-in-business-logic', 'repositories-compose', 'shared-helpers']);
+  assert.deepEqual(rules('packages/@n8n/db'), ['repositories-compose']);
+  assert.deepEqual(rules('packages/nodes-base'), ['no-any-in-nodes', 'no-as-cast', 'node-errors', 'repositories-compose', 'shared-helpers']);
+  assert.match(config(PACKAGES[0]), /"\*\*\/\*\.test\.ts"/);
+  assert.match(config(PACKAGES[0]), /projectService: false/);
 });
 
 test('prose_lint and rules get the same loop: same files, hooks and pinned version, and it reports a violation', { skip }, () => {
@@ -58,7 +74,7 @@ test('prose_lint and rules get the same loop: same files, hooks and pinned versi
 
 test('the reset between runs keeps the hooks of every arm', { skip }, () => {
   const keep = loadStudy(path.join(studyDir, 'study.json')).cleanRun.keep.flatMap((k) => ['-e', k]);
-  for (const id of ['prose_review', 'prose_lint', 'rules']) {
+  for (const id of ['prose_review', 'prose_lint', 'rules']) { // node_modules is kept as well: study.json
     const dir = arm(id);
     const before = read(dir, '.claude/settings.local.json');
     run('git', ['reset', '-q', '--hard'], dir);
@@ -90,10 +106,14 @@ test('the review text names no convention, and the plan has the same text', () =
   assert.ok(read(studyDir, '../plan-8.md').includes(`> ${REVIEW}`));
 });
 
-test('tasks, models and commit are those of Plan 7, and the pilot differs only in size and results folder', () => {
+test('tasks, models and commit are those of Plan 7, except that the prompts allow lint; the pilot differs only in size and results folder', () => {
   const [s, p7, pilot] = ['study.json', '../n8n-conventions/study.json', 'study.pilot.json'].map((f) => JSON.parse(read(studyDir, f)));
-  for (const k of ['repo', 'tasks', 'models', 'maxTurns', 'designRules']) assert.deepEqual(s[k], p7[k], k);
-  assert.equal(s.fix.prompt, p7.fix.prompt);
+  const lintOk = (x) => JSON.parse(JSON.stringify(x).replaceAll('Do not run tests, lint or the app.', 'Do not run tests or the app.'));
+  for (const k of ['repo', 'models', 'maxTurns', 'designRules']) assert.deepEqual(s[k], p7[k], k);
+  assert.deepEqual(s.tasks, lintOk(p7.tasks));
+  assert.equal(s.fix.prompt, lintOk(p7.fix).prompt);
+  assert.ok(!JSON.stringify(s).includes('lint or the app'));
+  assert.ok(['node_modules', '.turbo'].every((k) => s.cleanRun.keep.includes(k)));
   const same = (x) => ({ ...x, description: 0, repeats: 0, results: 0 });
   assert.deepEqual(same(pilot), same(s));
   assert.equal(pilot.results, 'results-pilot');

@@ -9,6 +9,9 @@ The project, tasks, conventions, checkers and verify steps are those of [n8n-con
 - `prose_review`: the same, plus a Stop hook that asks the agent once to review its change against the written rules ([review-hook.mjs](review-hook.mjs)).
 - `prose_lint`: the same, plus the lint rules and the feedback loop of Plan 7.
 - `rules`: the rule blocks removed, the lint rules with the loop, two pointers (Plan 7).
+- `rules_nohook`: the rule blocks removed, no pointers, no hook; the rules are in n8n's own lint, with the violations n8n already has suppressed ([arms/rules-in-lint.mjs](arms/rules-in-lint.mjs)). The agent lints when it chooses.
+
+Every arm has n8n installed in its copy ([arms/install.sh](arms/install.sh)), and the prompts allow lint.
 
 The requirement checklists for the hand check are in [checklists.md](checklists.md).
 
@@ -17,6 +20,8 @@ The requirement checklists for the hand check are in [checklists.md](checklists.
 ```bash
 (cd studies/n8n-conventions && npm ci --ignore-scripts)   # ESLint and parsers for the checkers
 bash studies/n8n-feedback/get-codemyrules.sh              # codemyrules 0.8.0, the loop of Plan 7
+npm i --prefix ~/.cache/agent-rules-bench/pnpm-12.4.2 pnpm@12.4.2   # the pnpm that n8n pins
+export PATH=~/.cache/agent-rules-bench/pnpm-12.4.2/node_modules/.bin:$PATH   # for prepare and run: the install, the reset and the agent's `pnpm lint`
 N8N_SRC=<n8n checkout at the pinned commit> node --test studies/n8n-feedback/arms.test.mjs
 
 export CLAUDE_CODE_OAUTH_TOKEN=...                        # from `claude setup-token`; every session starts with an empty config folder
@@ -24,11 +29,14 @@ export DISABLE_AUTOUPDATER=1
 export BENCH_CLAUDE=<path of one fixed Claude Code version>
 
 node bench/bench.mjs prepare studies/n8n-feedback/study.pilot.json
-node bench/bench.mjs run     studies/n8n-feedback/study.pilot.json   # 32 runs, into results-pilot/
+node bench/bench.mjs run     studies/n8n-feedback/study.pilot.json   # 40 runs, into results-pilot/
 node bench/plan8.mjs --study studies/n8n-feedback/study.pilot.json --out studies/n8n-feedback/results-pilot/analysis.md
 ```
 
-After the registration, the same commands with `study.json` (384 runs, into `results/`).
+After the registration, the same commands with `study.json` (480 runs, into `results/`).
+
+- `prepare` installs n8n in each of the five copies (about 3 GB each, from one pnpm store) and, for `rules_nohook`, records the old violations; it takes a few minutes per copy.
+- The reset before each run keeps `node_modules` and `.turbo`, and rebuilds n8n's lint configs from turbo's cache ([arms/lint-build.sh](arms/lint-build.sh)).
 
 ## Hand labels (three raters)
 

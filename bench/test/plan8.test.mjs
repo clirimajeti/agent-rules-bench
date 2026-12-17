@@ -1,11 +1,11 @@
 // Plan 8 analysis on fake runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyse, ARMS, MODELS, problems, strata } from '../plan8.mjs';
+import { analyse, ARMS, MODELS, lintUse, problems, strata } from '../plan8.mjs';
 
 const study = { repeats: 4, tasks: ['T1', 'T2', 'T3', 'T4'].map((id) => ({ id })) };
 // violating runs per cell of 4
-const BROKEN = { prose: 3, prose_review: 2, prose_lint: 0, rules: 0 };
+const BROKEN = { prose: 3, prose_review: 2, prose_lint: 0, rules: 0, rules_nohook: 1 };
 const fake = (broken = BROKEN) => ARMS.flatMap((arm) => MODELS.flatMap((model) => study.tasks.flatMap(({ id: task }) => [1, 2, 3, 4].map((rep) => {
   const bad = rep <= broken[arm];
   return {
@@ -15,8 +15,9 @@ const fake = (broken = BROKEN) => ARMS.flatMap((arm) => MODELS.flatMap((model) =
   };
 }))));
 
-test('H19 and H20 test the right arms, in the right direction', () => {
+test('H19, H20 and H21 test the right arms, in the right direction', () => {
   const md = analyse(fake(), study);
+  assert.match(md, /\| H21 \| prose 24\/32 .*\| rules_nohook 8\/32 .*\| yes \|/);
   assert.match(md, /\| H19 \| prose 24\/32 .*\| prose_lint 0\/32 .*\| <0\.001 \| <0\.001 \| yes \|/);
   assert.match(md, /\| H20 \| prose_review 16\/32 .*\| prose_lint 0\/32 .*\| yes \|/);
   assert.ok(!md.includes('Check first'));
@@ -37,4 +38,12 @@ test('missing runs, failed runs, mixed versions and a missing or wrong review ar
   runs.find((r) => r.arm === 'rules').reviews = 1;
   const p = problems(runs, study).join('\n');
   for (const re of [/session failed: prose-sonnet-T1-1/, /prose, sonnet, T1: 3 of 4/, /More than one version/, /prose_review-sonnet-T1-1 \(0\), rules-sonnet-T1-1 \(1\)/]) assert.match(p, re);
+});
+
+test('lint use: Bash calls that lint, and whether a result named one of the six rules', () => {
+  const use = (id, command) => ({ message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
+  const result = (id, text) => ({ message: { content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] } });
+  assert.deepEqual(lintUse([use('a', 'cd packages/cli && pnpm lint'), result('a', 'error  n8n-conventions/no-as-cast'), use('b', 'git status'), result('b', 'n8n-conventions/x')]), { lint: 1, sawRule: true });
+  assert.deepEqual(lintUse([use('a', 'pnpm exec eslint src/x.ts'), result('a', 'no problems')]), { lint: 1, sawRule: false });
+  assert.deepEqual(lintUse([]), { lint: 0, sawRule: false });
 });
