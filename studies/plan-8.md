@@ -99,7 +99,16 @@ Descriptive, with 95% intervals and without a test decision:
 
 ## Measurement checks
 
-- 60 diffs, 15 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by the author and by a second person who does not know the hypotheses. Agreement is reported as raw agreement and Cohen's kappa.
+- 60 diffs, 15 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by the author and by a second rater (see below). Agreement is reported as raw agreement and Cohen's kappa.
+
+### The second rater
+
+- A software developer who reads TypeScript in a large codebase, and who did not take part in the design of the study.
+- The rater does not read this plan, the paper or the hypotheses, and is not told which result is expected.
+- The sheets hide the arm.
+- Before the 60 diffs, the rater labels 3 to 5 practice diffs from Plan 7 together with the author, so that both read the conventions the same way. The practice diffs are not among the 60.
+- Both raters label alone, and do not discuss a diff before both are done. The agreement is reported from the labels before any discussion; disagreements are then settled by discussion, and the settled labels are reported as well.
+- The paper describes the rater by role and experience, not by name. The rater is not paid by result.
 - Every finding of the checkers is labelled as correct or false.
 - `UserError` in node code is counted separately, since Plan 7 showed that the checker misses it.
 
@@ -138,8 +147,7 @@ Decided by the author on 2026-12-17:
 
 - The review text is general and names no convention. A list would be a stronger baseline, but no team writes a review step for exactly the rules that are measured.
 - 96 runs per arm.
-
-Open: who the second rater is. It must be settled before registration, because the measurement checks depend on it.
+- The second rater is a software developer from outside the study (conditions under "The second rater"). Open: who it is. The person must agree before registration, because the measurement checks depend on it.
 
 ## Deviations
 
