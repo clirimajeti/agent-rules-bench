@@ -1,0 +1,229 @@
+diff --git a/packages/@n8n/api-types/src/chat-hub.ts b/packages/@n8n/api-types/src/chat-hub.ts
+index cd9e1b5cca..8aee688bda 100644
+--- a/packages/@n8n/api-types/src/chat-hub.ts
++++ b/packages/@n8n/api-types/src/chat-hub.ts
+@@ -502,6 +502,14 @@ export interface ChatHubConversationsResponse {
+ 	hasMore: boolean;
+ }
+ 
++export class ChatHubDeleteOldConversationsRequest extends Z.class({
++	olderThanDays: z.coerce.number().int().min(1),
++}) {}
++
++export interface ChatHubDeleteOldConversationsResponse {
++	deletedCount: number;
++}
++
+ export interface ChatHubConversationDto {
+ 	messages: Record<ChatMessageId, ChatHubMessageDto>;
+ }
+diff --git a/packages/@n8n/api-types/src/index.ts b/packages/@n8n/api-types/src/index.ts
+index 11ed99c723..788ac040dc 100644
+--- a/packages/@n8n/api-types/src/index.ts
++++ b/packages/@n8n/api-types/src/index.ts
+@@ -66,6 +66,8 @@ export {
+ 	ChatHubManualEditMessageRequest,
+ 	ChatHubUpdateConversationRequest,
+ 	ChatHubConversationsRequest,
++	ChatHubDeleteOldConversationsRequest,
++	type ChatHubDeleteOldConversationsResponse,
+ 	type ChatMessageId,
+ 	type ChatSessionId,
+ 	type ChatHubMessageDto,
+diff --git a/packages/cli/src/modules/chat-hub/chat-hub.controller.ts b/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
+index 04fc33a1ca..164075671e 100644
+--- a/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
++++ b/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
+@@ -16,6 +16,8 @@ import {
+ 	ChatHubCreateToolRequest,
+ 	ChatHubUpdateToolRequest,
+ 	ChatHubConversationsRequest,
++	ChatHubDeleteOldConversationsRequest,
++	type ChatHubDeleteOldConversationsResponse,
+ 	ViewableMimeTypes,
+ 	type ChatSendMessageResponse,
+ 	type ChatReconnectResponse,
+@@ -394,6 +396,21 @@ export class ChatHubController {
+ 		res.status(204).send();
+ 	}
+ 
++	@Delete('/conversations')
++	@GlobalScope('chatHub:message')
++	async deleteOldConversations(
++		req: AuthenticatedRequest,
++		_res: Response,
++		@Query query: ChatHubDeleteOldConversationsRequest,
++	): Promise<ChatHubDeleteOldConversationsResponse> {
++		const deletedCount = await this.chatService.deleteConversationsOlderThan(
++			req.user.id,
++			query.olderThanDays,
++		);
++
++		return { deletedCount };
++	}
++
+ 	@Get('/tools')
+ 	@GlobalScope('chatHub:message')
+ 	async getTools(req: AuthenticatedRequest) {
+diff --git a/packages/cli/src/modules/chat-hub/chat-hub.service.ts b/packages/cli/src/modules/chat-hub/chat-hub.service.ts
+index 93bf9df951..b0c22b62ec 100644
+--- a/packages/cli/src/modules/chat-hub/chat-hub.service.ts
++++ b/packages/cli/src/modules/chat-hub/chat-hub.service.ts
+@@ -13,7 +13,7 @@ import {
+ import { Logger } from '@n8n/backend-common';
+ import { parseMessage } from '@n8n/chat-hub';
+ import { GlobalConfig } from '@n8n/config';
+-import { User } from '@n8n/db';
++import { TransactionRunner, User } from '@n8n/db';
+ import type { EntityManager } from '@n8n/db';
+ import { Service } from '@n8n/di';
+ import { ErrorReporter } from 'n8n-core';
+@@ -51,6 +51,10 @@ import { ChatHubMessageRepository } from './chat-message.repository';
+ import { ChatHubSessionRepository } from './chat-session.repository';
+ import { ChatStreamService } from './chat-stream.service';
+ 
++// Limits the number of IDs in one SQL `IN (...)` clause
++const DELETE_BATCH_SIZE = 500;
++const MS_PER_DAY = 24 * 60 * 60 * 1000;
++
+ @Service()
+ export class ChatHubService {
+ 	constructor(
+@@ -70,6 +74,7 @@ export class ChatHubService {
+ 		private readonly chatHubWorkflowService: ChatHubWorkflowService,
+ 		private readonly globalConfig: GlobalConfig,
+ 		private readonly executionManager: ChatExecutionManager,
++		private readonly transactionRunner: TransactionRunner,
+ 	) {
+ 		this.logger = this.logger.scoped('chat-hub');
+ 	}
+@@ -399,6 +404,42 @@ export class ChatHubService {
+ 		});
+ 	}
+ 
++	/**
++	 * Deletes the user's sessions whose last message is older than the given number of days,
++	 * together with their messages and attachments. Returns the number of deleted sessions.
++	 */
++	async deleteConversationsOlderThan(userId: string, days: number): Promise<number> {
++		const cutoff = new Date(Date.now() - days * MS_PER_DAY);
++
++		const { deletedCount, attachments } = await this.transactionRunner.run({}, async (ctx) => {
++			const sessionIds = await this.sessionRepository.getIdsByOwnerLastMessageBefore(
++				userId,
++				cutoff,
++				ctx,
++			);
++
++			const collectedAttachments: IBinaryData[] = [];
++			let deleted = 0;
++			for (let i = 0; i < sessionIds.length; i += DELETE_BATCH_SIZE) {
++				const batch = sessionIds.slice(i, i + DELETE_BATCH_SIZE);
++				collectedAttachments.push(
++					...(await this.messageRepository.getAttachmentsOfSessions(batch, ctx)),
++				);
++				await this.messageRepository.deleteMessagesOfSessions(batch, ctx);
++				deleted += await this.sessionRepository.deleteSessionsByIds(batch, ctx);
++			}
++
++			return { deletedCount: deleted, attachments: collectedAttachments };
++		});
++
++		// Attachment deletion cannot be rolled back, so it runs after the transaction commits.
++		if (attachments.length > 0) {
++			await this.chatHubAttachmentService.deleteAttachments(attachments);
++		}
++
++		return deletedCount;
++	}
++
+ 	private async ensureValidModel(
+ 		user: User,
+ 		model: ChatHubConversationModel,
+diff --git a/packages/cli/src/modules/chat-hub/chat-message.repository.ts b/packages/cli/src/modules/chat-hub/chat-message.repository.ts
+index fb368fb2e4..c8c002482d 100644
+--- a/packages/cli/src/modules/chat-hub/chat-message.repository.ts
++++ b/packages/cli/src/modules/chat-hub/chat-message.repository.ts
+@@ -4,9 +4,15 @@ import type {
+ 	ChatMessageId,
+ 	ChatSessionId,
+ } from '@n8n/api-types';
+-import { BaseRepository, TransactionRunner, User, withTransaction } from '@n8n/db';
++import {
++	BaseRepository,
++	TransactionRunner,
++	User,
++	withTransaction,
++	type OperationContext,
++} from '@n8n/db';
+ import { Service } from '@n8n/di';
+-import { DataSource, EntityManager } from '@n8n/typeorm';
++import { DataSource, EntityManager, In } from '@n8n/typeorm';
+ import { QueryDeepPartialEntity } from '@n8n/typeorm/query-builder/QueryPartialEntity';
+ import { UnexpectedError, type IBinaryData } from 'n8n-workflow';
+ 
+@@ -129,6 +135,24 @@ export class ChatHubMessageRepository extends BaseRepository<ChatHubMessage> {
+ 		});
+ 	}
+ 
++	/**
++	 * Returns the attachments of all messages in the given sessions.
++	 */
++	async getAttachmentsOfSessions(
++		sessionIds: string[],
++		ctx: OperationContext,
++	): Promise<IBinaryData[]> {
++		const messages = await this.managerFor(ctx).find(ChatHubMessage, {
++			select: { attachments: true },
++			where: { sessionId: In(sessionIds) },
++		});
++		return messages.flatMap((message) => message.attachments ?? []);
++	}
++
++	async deleteMessagesOfSessions(sessionIds: string[], ctx: OperationContext) {
++		return await this.managerFor(ctx).delete(ChatHubMessage, { sessionId: In(sessionIds) });
++	}
++
+ 	async getOneById(
+ 		id: ChatMessageId,
+ 		sessionId: ChatSessionId,
+diff --git a/packages/cli/src/modules/chat-hub/chat-session.repository.ts b/packages/cli/src/modules/chat-hub/chat-session.repository.ts
+index f007f81594..21470a4f67 100644
+--- a/packages/cli/src/modules/chat-hub/chat-session.repository.ts
++++ b/packages/cli/src/modules/chat-hub/chat-session.repository.ts
+@@ -1,6 +1,6 @@
+-import { BaseRepository, TransactionRunner } from '@n8n/db';
++import { BaseRepository, TransactionRunner, type OperationContext } from '@n8n/db';
+ import { Service } from '@n8n/di';
+-import { DataSource, EntityManager } from '@n8n/typeorm';
++import { DataSource, EntityManager, In, LessThan } from '@n8n/typeorm';
+ 
+ import { NotFoundError } from '@n8n/errors';
+ 
+@@ -89,6 +89,26 @@ export class ChatHubSessionRepository extends BaseRepository<ChatHubSession> {
+ 		});
+ 	}
+ 
++	/**
++	 * Returns the IDs of a user's sessions whose last message is before the cutoff.
++	 */
++	async getIdsByOwnerLastMessageBefore(
++		userId: string,
++		cutoff: Date,
++		ctx: OperationContext,
++	): Promise<string[]> {
++		const sessions = await this.managerFor(ctx).find(ChatHubSession, {
++			select: { id: true },
++			where: { ownerId: userId, lastMessageAt: LessThan(cutoff) },
++		});
++		return sessions.map((session) => session.id);
++	}
++
++	async deleteSessionsByIds(ids: string[], ctx: OperationContext): Promise<number> {
++		const result = await this.managerFor(ctx).delete(ChatHubSession, { id: In(ids) });
++		return result.affected ?? 0;
++	}
++
+ 	async deleteAll(trx?: EntityManager) {
+ 		const em = trx ?? this.manager;
+ 		return await em.createQueryBuilder().delete().from(ChatHubSession).execute();

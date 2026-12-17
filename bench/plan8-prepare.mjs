@@ -93,7 +93,7 @@ export async function main({ studyFile = STUDY, force = false } = {}) {
   for (const r of RATERS) fs.writeFileSync(path.join(LABELS, `rater-${r}.html`), sheetHtml({ rater: r, practice: false, diffs, conventions: text, checklists }));
 
   const plan7Key = JSON.parse(fs.readFileSync(path.join(PLAN7_LABELS, 'key.json'), 'utf8'));
-  const lintOk = (p) => p.replace('Do not run tests, lint or the app.', 'Do not run tests or the app.');
+  const lintOk = (p) => p.replace(' Do not run tests, lint or the app.', '');
   const kept = JSON.parse(fs.readFileSync(path.join(CHECKERS, 'study.json'), 'utf8')).tasks.filter((t) => lintOk(t.prompt) === prompts[t.id]).map((t) => t.id);
   const practice = practiceCodes(plan7Key, kept).map((c, i) => {
     const patch = fs.readFileSync(path.join(PLAN7_LABELS, 'diffs', `${c}.patch`), 'utf8'), task = taskOf(plan7Key.diffs[c].run);

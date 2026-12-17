@@ -106,18 +106,18 @@ test('the review text names no convention, and the plan has the same text', () =
   assert.ok(read(studyDir, '../plan-8.md').includes(`> ${REVIEW}`));
 });
 
-test('tasks, models and commit are those of Plan 7, except that the prompts allow lint and T2 is new; the pilot differs only in size and results folder', () => {
+test('tasks, models and commit are those of Plan 7, except that the prompts no longer forbid running anything and T2 is new; the pilot differs only in size and results folder', () => {
   const [s, p7, pilot] = ['study.json', '../n8n-conventions/study.json', 'study.pilot.json'].map((f) => JSON.parse(read(studyDir, f)));
-  const lintOk = (x) => JSON.parse(JSON.stringify(x).replaceAll('Do not run tests, lint or the app.', 'Do not run tests or the app.'));
+  const lintOk = (x) => JSON.parse(JSON.stringify(x).replaceAll(' Do not run tests, lint or the app.', ''));
   for (const k of ['repo', 'models', 'maxTurns', 'designRules']) assert.deepEqual(s[k], p7[k], k);
   const notT2 = (ts) => ts.filter((t) => t.id !== 'T2');
   assert.deepEqual(notT2(s.tasks), notT2(lintOk(p7.tasks)));
   assert.deepEqual(s.tasks.map((t) => t.id), ['T1', 'T2', 'T3', 'T4']);
   const t2 = s.tasks.find((t) => t.id === 'T2').prompt;
-  assert.match(t2, /^In packages\/cli, in favorites, .* Do not run tests or the app\.$/);
+  assert.match(t2, /^In packages\/cli, in favorites, .*skipped\.$/);
   for (const w of ['repositor', 'transaction', 'error', 'any', 'cast', 'helper', 'manager']) assert.ok(!t2.toLowerCase().includes(w), w);
   assert.equal(s.fix.prompt, lintOk(p7.fix).prompt);
-  assert.ok(!JSON.stringify(s).includes('lint or the app'));
+  assert.ok(!JSON.stringify(s).includes('Do not run'));
   assert.ok(['node_modules', '.turbo'].every((k) => s.cleanRun.keep.includes(k)));
   const same = (x) => ({ ...x, description: 0, repeats: 0, results: 0 });
   assert.deepEqual(same(pilot), same(s));

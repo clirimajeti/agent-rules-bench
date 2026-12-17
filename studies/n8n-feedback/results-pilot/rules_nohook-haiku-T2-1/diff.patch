@@ -1,0 +1,156 @@
+diff --git a/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts b/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts
+new file mode 100644
+index 0000000000..a7eb5484ea
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts
+@@ -0,0 +1,14 @@
++import { Z, FAVORITE_RESOURCE_TYPES } from '@n8n/api-types';
++import { z } from 'zod';
++
++export class AddFavoritesDto extends Z.class({
++	resources: z
++		.array(
++			z.object({
++				resourceId: z.string(),
++				resourceType: z.enum(FAVORITE_RESOURCE_TYPES),
++			}),
++		)
++		.min(1)
++		.max(200),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/favorites.controller.ts b/packages/cli/src/modules/favorites/favorites.controller.ts
+index 652104ae6c..1db479e069 100644
+--- a/packages/cli/src/modules/favorites/favorites.controller.ts
++++ b/packages/cli/src/modules/favorites/favorites.controller.ts
+@@ -5,6 +5,7 @@ import { Body, Delete, Get, Param, Post, RestController } from '@n8n/decorators'
+ import { BadRequestError } from '@n8n/errors';
+ 
+ import { AddFavoriteDto } from './dto/add-favorite.dto';
++import { AddFavoritesDto } from './dto/add-favorites.dto';
+ import { FavoritesService } from './favorites.service';
+ 
+ function isFavoriteResourceType(value: string): value is FavoriteResourceType {
+@@ -25,6 +26,11 @@ export class FavoritesController {
+ 		return await this.favoritesService.addFavorite(req.user.id, body.resourceId, body.resourceType);
+ 	}
+ 
++	@Post('/batch')
++	async addFavorites(req: AuthenticatedRequest, _res: unknown, @Body body: AddFavoritesDto) {
++		return await this.favoritesService.addFavorites(req.user.id, body.resources);
++	}
++
+ 	@Delete('/:resourceType/:resourceId')
+ 	async removeFavorite(
+ 		req: AuthenticatedRequest,
+diff --git a/packages/cli/src/modules/favorites/favorites.service.ts b/packages/cli/src/modules/favorites/favorites.service.ts
+index b5d3e0107d..56b185164c 100644
+--- a/packages/cli/src/modules/favorites/favorites.service.ts
++++ b/packages/cli/src/modules/favorites/favorites.service.ts
+@@ -20,6 +20,12 @@ import { BadRequestError, NotFoundError } from '@n8n/errors';
+ 
+ import { UserFavoriteRepository } from './database/repositories/user-favorite.repository';
+ type Favorite = { resourceId: string; resourceType: FavoriteResourceType };
++type SkippedFavorite = Favorite & {
++	reason: 'alreadyFavorite' | 'notFound' | 'limitReached';
++};
++export type AddFavoritesResult = { added: Favorite[]; skipped: SkippedFavorite[] };
++
++const toKey = (favorite: Favorite): string => `${favorite.resourceType}:${favorite.resourceId}`;
+ 
+ const idsOfType = (favorites: Favorite[], type: FavoriteResourceType): string[] =>
+ 	favorites.filter((f) => f.resourceType === type).map((f) => f.resourceId);
+@@ -211,6 +217,94 @@ export class FavoritesService {
+ 		return await this.userFavoriteRepository.save(favorite);
+ 	}
+ 
++	/** Adds several favorites. Skipped entries carry the reason they were not added. */
++	async addFavorites(userId: string, resources: Favorite[]): Promise<AddFavoritesResult> {
++		const existing = await this.userFavoriteRepository.findByUser(userId);
++		const existingKeys = new Set(existing.map(toKey));
++		const remaining = this.MAX_FAVORITES - existing.length;
++
++		const skipped: SkippedFavorite[] = [];
++		const candidates: Favorite[] = [];
++		const seen = new Set<string>();
++		for (const resource of resources) {
++			const key = toKey(resource);
++			if (existingKeys.has(key) || seen.has(key)) {
++				skipped.push({ ...resource, reason: 'alreadyFavorite' });
++				continue;
++			}
++			seen.add(key);
++			candidates.push(resource);
++		}
++
++		const existingResources = await this.findExistingResourceKeys(candidates);
++
++		const added: Favorite[] = [];
++		for (const resource of candidates) {
++			if (!existingResources.has(toKey(resource))) {
++				skipped.push({ ...resource, reason: 'notFound' });
++			} else if (added.length >= remaining) {
++				skipped.push({ ...resource, reason: 'limitReached' });
++			} else {
++				added.push(resource);
++			}
++		}
++
++		if (added.length > 0) {
++			const favorites = added.map((resource) =>
++				this.userFavoriteRepository.create({ userId, ...resource }),
++			);
++			await this.userFavoriteRepository.save(favorites);
++		}
++
++		return { added, skipped };
++	}
++
++	/** Returns the keys of the given resources that exist. Batches one query per resource type. */
++	private async findExistingResourceKeys(resources: Favorite[]): Promise<Set<string>> {
++		const idsByType = new Map<FavoriteResourceType, string[]>();
++		for (const { resourceId, resourceType } of resources) {
++			const ids = idsByType.get(resourceType) ?? [];
++			ids.push(resourceId);
++			idsByType.set(resourceType, ids);
++		}
++
++		const found = new Set<string>();
++		await Promise.all(
++			[...idsByType].map(async ([resourceType, ids]) => {
++				const existingIds = await this.findExistingIds(resourceType, ids);
++				for (const resourceId of existingIds) {
++					found.add(toKey({ resourceId, resourceType }));
++				}
++			}),
++		);
++		return found;
++	}
++
++	private async findExistingIds(
++		resourceType: FavoriteResourceType,
++		ids: string[],
++	): Promise<string[]> {
++		switch (resourceType) {
++			case 'workflow':
++				return (await this.workflowRepository.findByIds(ids, { fields: ['id'] })).map((w) => w.id);
++			case 'project':
++				return (
++					await this.projectRepository.find({ where: { id: In(ids) }, select: { id: true } })
++				).map((p) => p.id);
++			case 'folder':
++				return (
++					await this.folderRepository.find({ where: { id: In(ids) }, select: { id: true } })
++				).map((f) => f.id);
++			case 'dataTable':
++			case 'agent': {
++				// No resolver means the owning module is inactive, so none of its resources exist
++				const resolver = this.resourceResolvers.get(resourceType);
++				if (!resolver) return [];
++				return [...(await resolver.findMeta(ids)).keys()];
++			}
++		}
++	}
++
+ 	private async assertResourceExists(
+ 		resourceId: string,
+ 		resourceType: FavoriteResourceType,

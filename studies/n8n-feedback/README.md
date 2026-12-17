@@ -11,7 +11,7 @@ The project, tasks, conventions, checkers and verify steps are those of [n8n-con
 - `rules`: the rule blocks removed, the lint rules with the loop, two pointers (Plan 7).
 - `rules_nohook`: the rule blocks removed, no pointers, no hook; the rules are in n8n's own lint, with the violations n8n already has suppressed ([arms/rules-in-lint.mjs](arms/rules-in-lint.mjs)). The agent lints when it chooses.
 
-Every arm has n8n installed in its copy ([arms/install.sh](arms/install.sh)), and the prompts allow lint.
+Every arm has n8n installed in its copy ([arms/install.sh](arms/install.sh)), and no prompt tells the agent what not to run.
 
 The requirement checklists for the hand check are in [checklists.md](checklists.md).
 

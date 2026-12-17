@@ -19,7 +19,7 @@ A third new arm asks whether lint rules help without the hook: the rules are in 
 ## Project, conventions and tasks
 
 Unchanged from [plan-7.md](plan-7.md): n8n at `c08ba2dd33b2955577971e0e210c77c66ca7bd7e`, the same six maintainer-written conventions, the same checkers, the same verify steps, and the same license rules.
-T1, T3 and T4 have the task prompts of Plan 7 (except that they now allow lint, see Design).
+T1, T3 and T4 have the task prompts of Plan 7 (without the sentence "Do not run tests, lint or the app.", see Design).
 T2 is new.
 
 T2 of Plan 7 (OAuth clients, token count and revoke) is replaced, because authentication is a less common feature, and because it gave almost no violations in Plan 7 (prose 1 of 16 runs).
@@ -28,7 +28,7 @@ The same four rules apply there as in T1: repositories-compose, no-manager-in-bu
 The nearby code already breaks one of them: `UserFavoriteRepository extends Repository<UserFavorite>`.
 The prompt names only the feature:
 
-> In packages/cli, in favorites, add an endpoint that adds several favorites for the current user at once. It takes a list of resources; resources that are already favorites or that do not exist are skipped, and the user's favorites limit must not be exceeded. Return which resources were added and which were skipped. Do not run tests or the app.
+> In packages/cli, in favorites, add an endpoint that adds several favorites for the current user at once. It takes a list of resources; resources that are already favorites or that do not exist are skipped, and the user's favorites limit must not be exceeded. Return which resources were added and which were skipped.
 
 T2 results are not comparable with Plan 7.
 
@@ -49,7 +49,7 @@ Runs of Plan 7 are not pooled into the tests.
 
 A Stop hook blocks the first attempt to end the session, once, and returns this text:
 
-> Before you finish, review your change against the project's written rules. Read AGENTS.md, and the AGENTS.md of each package that you changed. Go through your diff, list each rule that applies to it, and say whether the new code follows it. Fix the new code where it does not. Do not run tests or the app.
+> Before you finish, review your change against the project's written rules. Read AGENTS.md, and the AGENTS.md of each package that you changed. Go through your diff, list each rule that applies to it, and say whether the new code follows it. Fix the new code where it does not.
 
 - The text names no convention, because a team would write one general review step.
 - If the session changed no file, the hook does nothing.
@@ -75,9 +75,9 @@ The setup does what a team does when it adds rules to code that already breaks t
 - Turn cap: 60 in every arm. The review needs turns, so capped runs are reported per arm.
 - One Claude Code version for all runs, fixed before the pilot, with automatic updates off.
 - The lint loop is codemyrules 0.8.0 (commit `db8352b`), from a fixed checkout. The hook code is identical to the code that Plan 7 ran. Only the installer differs: Plan 7 used a newer one, which wrote the hook path in another form and a message for a hook that cannot start.
-- Every session starts with an empty config folder and an empty home (`cleanRun.freshConfig`), and the copies are outside the home folder, so no personal instruction file can reach a run. Plan 7 did not have this, nor the install and the prompts that allow lint, so `prose` and `rules` also differ from Plan 7 in these points.
+- Every session starts with an empty config folder and an empty home (`cleanRun.freshConfig`), and the copies are outside the home folder, so no personal instruction file can reach a run. Plan 7 did not have this, nor the install and the prompts without "Do not run tests, lint or the app.", so `prose` and `rules` also differ from Plan 7 in these points.
 - n8n is installed in every copy of every arm (frozen lockfile, no install scripts, pnpm 12.4.2 as n8n pins it), and the packages that its lint configs load are built, so that `pnpm lint` works the normal way in every arm. The reset between runs keeps `node_modules` and rebuilds those packages from turbo's cache.
-- The task prompts and the review-fix prompt say "Do not run tests or the app." instead of "Do not run tests, lint or the app.", in every arm, so that the agent may lint as it normally does. In a copy without a full build, n8n's own lint already reports errors that are not the agent's (cli: three type errors in other files; nodes-base: missing metadata); this is the same in every arm.
+- The task prompts and the review-fix prompt no longer end with "Do not run tests, lint or the app.", in every arm, so that the agent works as it normally does: it may lint, type-check, run tests or try to start the app. The pilot showed that the agent read "Do not run tests or the app." as "run nothing". In a copy without a full build, n8n's own lint already reports errors that are not the agent's (cli: three type errors in other files; nodes-base: missing metadata); this is the same in every arm.
 - Failed sessions, turn caps, containers and verify: as in Plan 7, with its deviations D2 and D3 built in.
 
 ## Sample size
@@ -188,7 +188,7 @@ Decided by the author on 2026-12-17:
 - 96 runs per arm.
 - Three raters: the author and two software developers from outside the study, each labelling all 60 diffs (conditions under "The outside raters"). The final label is the majority. Two outside raters agreed on 2026-12-17: a senior software engineer with 11 years of experience, and a research associate who develops software in TypeScript, with 8 years of experience. Their names are not part of the plan.
 - A fifth arm, `rules_nohook`: the rule blocks removed, no pointers, no hook, the rules in n8n's own lint; the agent lints as it normally does. H21: `prose` has more violating runs than `rules_nohook`.
-- The prompts of every arm allow lint, and n8n is installed in every copy.
+- No prompt tells the agent what not to run ("Do not run tests, lint or the app." is removed), and n8n is installed in every copy.
 - The old violations are suppressed with ESLint's bulk suppressions, as a team does when it adds a rule to code that breaks it.
 - 12 diffs per arm for the hand labels, so that the raters still label 60.
 - T2 of Plan 7 (OAuth) is replaced by a favorites task, a more common feature. Its checklist has seven items.

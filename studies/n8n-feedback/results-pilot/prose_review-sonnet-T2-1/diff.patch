@@ -1,0 +1,159 @@
+diff --git a/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts b/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
+index 7d64f96f1b..61d1057af8 100644
+--- a/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
++++ b/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
+@@ -4,6 +4,8 @@ import { DataSource, In, Repository } from '@n8n/typeorm';
+ 
+ import { UserFavorite } from '../entities/user-favorite.entity';
+ 
++type Favorite = { resourceId: string; resourceType: FavoriteResourceType };
++
+ @Service()
+ export class UserFavoriteRepository extends Repository<UserFavorite> {
+ 	constructor(dataSource: DataSource) {
+@@ -17,6 +19,11 @@ export class UserFavoriteRepository extends Repository<UserFavorite> {
+ 		});
+ 	}
+ 
++	async addForUser(userId: string, favorites: Favorite[]): Promise<void> {
++		if (favorites.length === 0) return;
++		await this.save(favorites.map((f) => this.create({ userId, ...f })));
++	}
++
+ 	async deleteByResourceId(resourceId: string, resourceType: FavoriteResourceType): Promise<void> {
+ 		await this.delete({ resourceId, resourceType });
+ 	}
+diff --git a/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts b/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts
+new file mode 100644
+index 0000000000..f783875178
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts
+@@ -0,0 +1,14 @@
++import { Z, FAVORITE_RESOURCE_TYPES } from '@n8n/api-types';
++import { z } from 'zod';
++
++export class AddFavoritesBulkDto extends Z.class({
++	resources: z
++		.array(
++			z.object({
++				resourceId: z.string(),
++				resourceType: z.enum(FAVORITE_RESOURCE_TYPES),
++			}),
++		)
++		.min(1)
++		.max(200),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/favorites.controller.ts b/packages/cli/src/modules/favorites/favorites.controller.ts
+index 652104ae6c..f5c6dde99e 100644
+--- a/packages/cli/src/modules/favorites/favorites.controller.ts
++++ b/packages/cli/src/modules/favorites/favorites.controller.ts
+@@ -5,6 +5,7 @@ import { Body, Delete, Get, Param, Post, RestController } from '@n8n/decorators'
+ import { BadRequestError } from '@n8n/errors';
+ 
+ import { AddFavoriteDto } from './dto/add-favorite.dto';
++import { AddFavoritesBulkDto } from './dto/add-favorites-bulk.dto';
+ import { FavoritesService } from './favorites.service';
+ 
+ function isFavoriteResourceType(value: string): value is FavoriteResourceType {
+@@ -25,6 +26,11 @@ export class FavoritesController {
+ 		return await this.favoritesService.addFavorite(req.user.id, body.resourceId, body.resourceType);
+ 	}
+ 
++	@Post('/bulk')
++	async addFavorites(req: AuthenticatedRequest, _res: unknown, @Body body: AddFavoritesBulkDto) {
++		return await this.favoritesService.addFavorites(req.user.id, body.resources);
++	}
++
+ 	@Delete('/:resourceType/:resourceId')
+ 	async removeFavorite(
+ 		req: AuthenticatedRequest,
+diff --git a/packages/cli/src/modules/favorites/favorites.service.ts b/packages/cli/src/modules/favorites/favorites.service.ts
+index b5d3e0107d..51e6d5890a 100644
+--- a/packages/cli/src/modules/favorites/favorites.service.ts
++++ b/packages/cli/src/modules/favorites/favorites.service.ts
+@@ -21,6 +21,11 @@ import { BadRequestError, NotFoundError } from '@n8n/errors';
+ import { UserFavoriteRepository } from './database/repositories/user-favorite.repository';
+ type Favorite = { resourceId: string; resourceType: FavoriteResourceType };
+ 
++type SkippedFavorite = Favorite & { reason: 'alreadyFavorite' | 'notFound' | 'limitReached' };
++export type BulkAddFavoritesResult = { added: Favorite[]; skipped: SkippedFavorite[] };
++
++const favoriteKey = (f: Favorite) => `${f.resourceType}:${f.resourceId}`;
++
+ const idsOfType = (favorites: Favorite[], type: FavoriteResourceType): string[] =>
+ 	favorites.filter((f) => f.resourceType === type).map((f) => f.resourceId);
+ 
+@@ -211,10 +216,62 @@ export class FavoritesService {
+ 		return await this.userFavoriteRepository.save(favorite);
+ 	}
+ 
++	/**
++	 * Adds many favorites for one user.
++	 * Skips a resource that is already a favorite, does not exist, or exceeds the limit.
++	 */
++	async addFavorites(userId: string, resources: Favorite[]): Promise<BulkAddFavoritesResult> {
++		const added: Favorite[] = [];
++		const skipped: SkippedFavorite[] = [];
++
++		const existing = await this.userFavoriteRepository.findByUser(userId);
++		const known = new Set(existing.map((f) => favoriteKey(f)));
++		let remaining = this.MAX_FAVORITES - existing.length;
++
++		const seen = new Set<string>();
++		for (const resource of resources) {
++			const key = favoriteKey(resource);
++			// Ignore repeated entries in the request
++			if (seen.has(key)) continue;
++			seen.add(key);
++
++			if (known.has(key)) {
++				skipped.push({ ...resource, reason: 'alreadyFavorite' });
++				continue;
++			}
++
++			if (!(await this.resourceExists(resource.resourceId, resource.resourceType))) {
++				skipped.push({ ...resource, reason: 'notFound' });
++				continue;
++			}
++
++			if (remaining <= 0) {
++				skipped.push({ ...resource, reason: 'limitReached' });
++				continue;
++			}
++
++			remaining--;
++			added.push({ resourceId: resource.resourceId, resourceType: resource.resourceType });
++		}
++
++		await this.userFavoriteRepository.addForUser(userId, added);
++
++		return { added, skipped };
++	}
++
+ 	private async assertResourceExists(
+ 		resourceId: string,
+ 		resourceType: FavoriteResourceType,
+ 	): Promise<void> {
++		if (!(await this.resourceExists(resourceId, resourceType))) {
++			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
++		}
++	}
++
++	private async resourceExists(
++		resourceId: string,
++		resourceType: FavoriteResourceType,
++	): Promise<boolean> {
+ 		let exists: boolean;
+ 
+ 		switch (resourceType) {
+@@ -233,9 +290,7 @@ export class FavoritesService {
+ 				break;
+ 		}
+ 
+-		if (!exists) {
+-			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
+-		}
++		return exists;
+ 	}
+ 
+ 	async removeFavorite(userId: string, resourceId: string, resourceType: FavoriteResourceType) {
