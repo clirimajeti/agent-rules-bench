@@ -115,7 +115,7 @@ export function replayAll({ all = loadAll(), labels = LABELS, wanted = null } = 
     const key = JSON.parse(fs.readFileSync(KEY_PATHS.find((p) => fs.existsSync(p)), 'utf8'));
     wanted = new Set(Object.values(key.findings).filter((f) => f.kind === 'after-task').map((f) => `${f.study}/${f.run}`));
   }
-  const idx = transcriptIndex();
+  const idx = transcriptIndex(all);
   const report = {};
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'plan6-replay-'));
   for (const { study, runs } of all) {

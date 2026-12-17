@@ -30,6 +30,18 @@ node bench/plan8.mjs --study studies/n8n-feedback/study.pilot.json --out studies
 
 After the registration, the same commands with `study.json` (384 runs, into `results/`).
 
+## Hand labels (three raters)
+
+```bash
+node bench/plan8-prepare.mjs     # after the real runs: studies/plan-8-labels/ and the key in ~/.cache/agent-rules-bench/
+```
+
+- Send `rater-2.html` and `rater-3.html` to the two outside raters; the author uses `rater-1.html`. Each page opens in a browser without the repo and keeps the answers in that browser.
+- First, each outside rater fills `practice.html` (4 diffs of Plan 7) together with the author.
+- Each rater sends back `labels-rater-<n>.csv`; put the three files into `studies/plan-8-labels/`.
+- The findings: `node bench/label-server.mjs --dir studies/plan-8-labels` (author only).
+- When all three sheets are back, move the key to `studies/plan-8-labels/key.json` and run `node bench/plan8.mjs`.
+
 - The copies are in `/Users/Shared/clirimajeti-bench/n8n-feedback`, outside the home folder: Claude Code loads `.claude/CLAUDE.md` from every folder above a session, so copies in the home folder can get the experimenter's own file.
 - Each run folder keeps the config folder and home of its sessions (`*.claude/`, `*.home/`). Git ignores them, since they can hold account data.
 - Before results are published: `node studies/n8n-conventions/check-ee.mjs studies/n8n-feedback/results` must print nothing.

@@ -84,9 +84,12 @@ const gitBase = (copy) => (file) => {
   return r.stdout;
 };
 
-export function transcriptIndex() {
+// A clean session (cleanRun.freshConfig) keeps its transcript in its own config folder, next to its output.
+const cleanRoots = (all) => all.flatMap(({ study, runs }) => runs.flatMap((r) => ['task', 'fix'].map((s) => path.join(study.resultsDir, r.id, `${s}.claude`, 'projects'))));
+
+export function transcriptIndex(all = []) {
   const idx = new Map();
-  for (const root of TRANSCRIPT_ROOTS) {
+  for (const root of [...TRANSCRIPT_ROOTS, ...cleanRoots(all)]) {
     if (!fs.existsSync(root)) continue;
     for (const d of fs.readdirSync(root)) {
       const dir = path.join(root, d);
@@ -145,33 +148,35 @@ function loopSnippet(f, calls, afterLines) {
 }
 
 // Plan 7 passes its own runs, label folder, key file and seed; the defaults are Plan 6's.
-export async function prepare({ force = false, all = loadAll(), labels: LABELS = LABELS_6, keyPaths = KEY_PATHS, seed: SEED = SEED_6, main = [...PRIMARY, ...SECONDARY], d3 = true } = {}) {
+export async function prepare({ force = false, all = loadAll(), labels: LABELS = LABELS_6, keyPaths = KEY_PATHS, seed: SEED = SEED_6, main = [...PRIMARY, ...SECONDARY], d3 = true, sample = SAMPLE, checkers = null } = {}) {
   const keyFile = keyPaths[keyPaths.length - 1];
   if (!force && (fs.existsSync(path.join(LABELS, 'findings.csv')) || keyPaths.some((p) => fs.existsSync(p)))) throw new Error('label sheets or key exist already; --force overwrites them (and any labels in them)');
-  const idx = transcriptIndex();
+  const idx = transcriptIndex(all);
   fs.mkdirSync(path.join(LABELS, 'diffs'), { recursive: true });
   const key = { seed: SEED, diffs: {}, findings: {} };
   const items = [];
 
   for (const { study, runs } of all) {
     const short = study.name[0].toUpperCase(); // B(ulletproof), F(ormbricks), N(8n)
-    const conventions = await loadConventions(study.studyDir);
+    const conventions = await loadConventions(checkers ?? study.studyDir); // a study can use the checkers of another (Plan 8 uses Plan 7's)
 
-    // diffs: seeded draw of 40 main-study runs, both arms
-    const pool = runs.filter((r) => r.ok && main.includes(r.model)).sort((a, b) => a.id.localeCompare(b.id));
-    const sample = shuffle(pool, SEED).slice(0, SAMPLE);
-    const rows = [csvRow(['code', 'convention', 'violated', 'note'])];
-    sample.forEach((r, i) => {
-      const code = `${short}${String(i + 1).padStart(2, '0')}`;
-      key.diffs[code] = { study: study.name, run: r.id, arm: r.arm, model: r.model };
-      // the code the checker judged after the task: before the review fix when there was one (bench/plan6-after-task.mjs)
-      const after = path.join(study.resultsDir, r.id, 'after-task.patch');
-      if (r.fixed && !fs.existsSync(after)) throw new Error(`${r.id}: no after-task.patch; run bench/plan6-after-task.mjs first`);
-      const patch = fs.readFileSync(fs.existsSync(after) ? after : path.join(study.resultsDir, r.id, 'diff.patch'), 'utf8');
-      fs.writeFileSync(path.join(LABELS, 'diffs', `${code}.patch`), patch);
-      for (const c of conventions) if ([...patchLines(patch).keys()].some((f) => c.inScope(f))) rows.push(csvRow([code, c.id, '', '']));
-    });
-    fs.writeFileSync(path.join(LABELS, `diffs-${study.name}.csv`), rows.join('\n') + '\n');
+    // diffs: seeded draw of 40 main-study runs, both arms (Plan 8 draws its own: sample 0)
+    if (sample) {
+      const pool = runs.filter((r) => r.ok && main.includes(r.model)).sort((a, b) => a.id.localeCompare(b.id));
+      const drawn = shuffle(pool, SEED).slice(0, sample);
+      const rows = [csvRow(['code', 'convention', 'violated', 'note'])];
+      drawn.forEach((r, i) => {
+        const code = `${short}${String(i + 1).padStart(2, '0')}`;
+        key.diffs[code] = { study: study.name, run: r.id, arm: r.arm, model: r.model };
+        // the code the checker judged after the task: before the review fix when there was one (bench/plan6-after-task.mjs)
+        const after = path.join(study.resultsDir, r.id, 'after-task.patch');
+        if (r.fixed && !fs.existsSync(after)) throw new Error(`${r.id}: no after-task.patch; run bench/plan6-after-task.mjs first`);
+        const patch = fs.readFileSync(fs.existsSync(after) ? after : path.join(study.resultsDir, r.id, 'diff.patch'), 'utf8');
+        fs.writeFileSync(path.join(LABELS, 'diffs', `${code}.patch`), patch);
+        for (const c of conventions) if ([...patchLines(patch).keys()].some((f) => c.inScope(f))) rows.push(csvRow([code, c.id, '', '']));
+      });
+      fs.writeFileSync(path.join(LABELS, `diffs-${study.name}.csv`), rows.join('\n') + '\n');
+    }
     fs.writeFileSync(path.join(LABELS, `conventions-${study.name}.md`), [`# Conventions: ${study.name}`, '', ...conventions.flatMap((c) => [`## ${c.id}`, '', c.prose, ''])].join('\n'));
 
     // findings

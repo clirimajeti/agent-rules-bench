@@ -113,7 +113,7 @@ Two outside raters label all 60 diffs, under the same conditions:
 - Before the 60 diffs, each rater labels 3 to 5 practice diffs from Plan 7 together with the author, so that all read the conventions the same way. The practice diffs are not among the 60.
 - All three raters label alone, and do not discuss a diff before all are done. Agreement and the majority labels come from these labels; no label is changed after a discussion.
 - The paper describes the raters by role and experience, not by name. No rater is paid by result.
-- Every finding of the checkers is labelled as correct or false.
+- Every finding of the checkers is labelled as correct or false by the author, as in Plan 7.
 - `UserError` in node code is counted separately, since Plan 7 showed that the checker misses it.
 
 ### Is the requested feature there?
@@ -141,7 +141,7 @@ The pilot gives the real numbers.
 
 1. Done: the `cleanRun` option of the harness, the four arms with tests, the analysis `bench/plan8.mjs`.
 2. The author approves the requirement checklists (`n8n-feedback/checklists.md`).
-3. Write the label sheets for three raters and their analysis (Krippendorff's alpha, pairwise kappa, majority labels, met requirements).
+3. Done: the label sheets for three raters and their analysis (`bench/plan8-prepare.mjs`, `bench/plan8-labels.mjs`): one page per rater that opens in any browser without the repo, and Krippendorff's alpha, pairwise kappa, majority labels and met requirements in `bench/plan8.mjs`.
 4. Pilot: 1 run per arm, model and task (32 runs, not analysed). Check that the review hook fires exactly once per session and that the turn cap is high enough.
 5. Register on OSF (the author submits).
 
