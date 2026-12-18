@@ -7,10 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REVIEW } from './review-hook.mjs';
 import { loadStudy } from '../../bench/config.mjs';
 import { conventions } from '../n8n-conventions/plugin/conventions.mjs';
-import { PACKAGES, config, local } from './arms/rules-in-lint.mjs';
+import { PACKAGES, config, local, withConventions } from './arms/rules-in-lint.mjs';
 
 const studyDir = path.dirname(fileURLToPath(import.meta.url));
 const SRC = process.env.N8N_SRC;
@@ -37,13 +36,17 @@ function arm(id) {
 }
 const docs = (dir) => FILES.map((f) => read(dir, f)).join('\0');
 
-test('prose, prose_review and prose_lint keep every instruction file as shipped; rules and rules_nohook remove the blocks, and only rules adds pointers', { skip }, () => {
-  for (const id of ['prose', 'prose_review', 'prose_lint']) assert.equal(docs(arm(id)), docs(SRC), id);
-  const rules = arm('rules'), nohook = arm('rules_nohook');
-  for (const c of conventions) for (const s of c.sources) for (const dir of [rules, nohook]) assert.ok(!read(dir, s.file).includes(s.block), c.id);
-  assert.match(read(rules, 'AGENTS.md'), /## Enforced conventions/);
-  assert.equal(docs(nohook), docs(rules).replace(/\n## Enforced conventions\n\n[\s\S]*?\n(?=\0)/, ''), 'rules_nohook: the docs of rules without the pointer section');
+test('each rule lives in one place: prose keeps the instruction files as shipped but the lint bullet; rules_nohook and rules_hook remove the rule blocks and add no pointer', { skip }, () => {
+  const shipped = docs(SRC).replace('- Before committing, run formatting', '- When you have finished your changes, run formatting');
+  assert.notEqual(shipped, docs(SRC));
+  assert.equal(docs(arm('prose')), shipped);
+  const nohook = arm('rules_nohook'), hook = arm('rules_hook');
+  for (const c of conventions) for (const s of c.sources) for (const dir of [nohook, hook]) assert.ok(!read(dir, s.file).includes(s.block), c.id);
+  assert.doesNotMatch(read(nohook, 'AGENTS.md'), /Enforced conventions/);
+  assert.equal(docs(hook), docs(nohook), 'rules_hook: the instruction files of rules_nohook');
+  assert.match(read(nohook, 'AGENTS.md'), /- When you have finished your changes, run formatting/);
   assert.ok(!fs.existsSync(path.join(nohook, '.claude')), 'rules_nohook: no hook');
+  for (const id of ['prose_nolintdoc', 'rules_nohook_nolintdoc']) assert.doesNotMatch(read(arm(id), 'AGENTS.md'), /run formatting and lint checks on changed files/, id);
 });
 
 test('rules_nohook: each convention lands in the lint of the packages its files are in, tests left out', () => {
@@ -58,10 +61,10 @@ test('rules_nohook: each convention lands in the lint of the packages its files 
   assert.match(config(PACKAGES[0]), /projectService: false/);
 });
 
-test('prose_lint and rules get the same loop: same files, hooks and pinned version, and it reports a violation', { skip }, () => {
-  const a = arm('prose_lint'), b = arm('rules');
+test('rules_hook gets the loop of Plan 7, pinned, and it reports a violation', { skip }, () => {
+  const a = arm('rules_hook');
   const D = '.claude/codemyrules';
-  for (const f of [...['loop.json', 'pin.json', 'eslint.config.mjs', 'plugin/index.js', 'plugin/conventions.mjs'].map((x) => `${D}/${x}`), '.claude/settings.local.json']) assert.equal(read(a, f).replaceAll(a, ''), read(b, f).replaceAll(b, ''), f); // the hooks name the copy's path
+  for (const f of ['loop.json', 'eslint.config.mjs', 'plugin/index.js', 'plugin/conventions.mjs']) assert.ok(fs.existsSync(path.join(a, D, f)), f);
   assert.equal(JSON.parse(read(a, `${D}/pin.json`)).version, '0.8.0');
   // the installed hook itself, as Claude Code calls it after an edit
   const cmd = JSON.parse(read(a, '.claude/settings.local.json')).hooks.PostToolUse.find((h) => /Edit/.test(h.matcher)).hooks[0].command;
@@ -72,38 +75,15 @@ test('prose_lint and rules get the same loop: same files, hooks and pinned versi
   assert.match(`${r.stdout}${r.stderr}`, /type casting with `as`/);
 });
 
-test('the reset between runs keeps the hooks of every arm', { skip }, () => {
+test('the reset between runs keeps the hook of rules_hook', { skip }, () => {
   const keep = loadStudy(path.join(studyDir, 'study.json')).cleanRun.keep.flatMap((k) => ['-e', k]);
-  for (const id of ['prose_review', 'prose_lint', 'rules']) { // node_modules is kept as well: study.json
-    const dir = arm(id);
-    const before = read(dir, '.claude/settings.local.json');
-    run('git', ['reset', '-q', '--hard'], dir);
-    run('git', ['clean', '-qfdx', ...keep], dir);
-    assert.equal(read(dir, '.claude/settings.local.json'), before, id);
-    assert.ok(fs.existsSync(path.join(dir, id === 'prose_review' ? '.claude/review/hook.mjs' : '.claude/codemyrules/node_modules/eslint/bin/eslint.js')), id);
-    assert.equal(run('git', ['status', '--porcelain'], dir), '', `${id} starts with no changes`);
-  }
-});
-
-test('the review hook asks once, in the task session, when something changed', () => {
-  const dir = repo({ 'a.ts': '1\n' });
-  const out = path.join(dir, '.git', 'task');
-  const hook = (session, active) => {
-    const r = spawnSync('node', [path.join(studyDir, 'review-hook.mjs')], { encoding: 'utf8', input: JSON.stringify({ session_id: 's1', cwd: dir, stop_hook_active: active }), env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BENCH_SESSION: session, BENCH_SESSION_OUT: out } });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
-  assert.equal(hook('task', false), '', 'nothing changed');
-  fs.writeFileSync(path.join(dir, 'a.ts'), '2\n');
-  assert.deepEqual(JSON.parse(hook('task', false)), { decision: 'block', reason: REVIEW });
-  assert.equal(hook('task', true), '', 'the second stop goes through');
-  assert.equal(hook('fix', false), '', 'no review in the review-fix session');
-  assert.equal(fs.readFileSync(`${out}.review.jsonl`, 'utf8').trim().split('\n').length, 1);
-});
-
-test('the review text names no convention, and the plan has the same text', () => {
-  for (const w of ['cast', ' as ', 'any type', 'repositor', 'manager', 'transaction', 'helper', 'NodeOperationError', 'isRecord']) assert.ok(!REVIEW.toLowerCase().includes(w.toLowerCase()), w);
-  assert.ok(read(studyDir, '../plan-8.md').includes(`> ${REVIEW}`));
+  const dir = arm('rules_hook'); // node_modules is kept as well: study.json
+  const before = read(dir, '.claude/settings.local.json');
+  run('git', ['reset', '-q', '--hard'], dir);
+  run('git', ['clean', '-qfdx', ...keep], dir);
+  assert.equal(read(dir, '.claude/settings.local.json'), before);
+  assert.ok(fs.existsSync(path.join(dir, '.claude/codemyrules/node_modules/eslint/bin/eslint.js')));
+  assert.equal(run('git', ['status', '--porcelain'], dir), '', 'starts with no changes');
 });
 
 test('tasks, models and commit are those of Plan 7, except that the prompts no longer forbid running anything and T2 is new; the pilot differs only in size and results folder', () => {
@@ -122,4 +102,12 @@ test('tasks, models and commit are those of Plan 7, except that the prompts no l
   const same = (x) => ({ ...x, description: 0, repeats: 0, results: 0 });
   assert.deepEqual(same(pilot), same(s));
   assert.equal(pilot.results, 'results-pilot');
+});
+
+test('rules_nohook: a package\'s own eslint.config.mjs gets the six rules after its own config', () => {
+  const out = withConventions("import { defineConfig } from 'eslint/config';\nexport default defineConfig(\n\tbase,\n);\n");
+  assert.match(out, /const n8nConfig = defineConfig\(/);
+  assert.match(out, /import \{ conventionRules \} from '\.\/eslint\.conventions\.config\.mjs';/);
+  assert.match(out, /export default \[\.\.\.n8nConfig, \.\.\.conventionRules\];/);
+  assert.throws(() => withConventions('export default [];'), /once/);
 });

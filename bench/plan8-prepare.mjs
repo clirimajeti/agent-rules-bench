@@ -23,7 +23,7 @@ import { loadStudy } from './config.mjs';
 import { loadResults } from './summarize.mjs';
 import { replayAll } from './plan6-after-task.mjs';
 import { loadConventions, patchLines, prepare, shuffle } from './plan6-prepare.mjs';
-import { ARMS, MODELS, STUDY } from './plan8.mjs';
+import { LABEL_ARMS, MODELS, STUDY } from './plan8.mjs';
 import { RATERS, parseChecklists, sheetHtml } from './plan8-labels.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -39,7 +39,7 @@ const taskOf = (runId) => runId.match(/-(T\d+)-\d+$/)?.[1];
 
 // 12 runs per arm, drawn from the finished runs of the main models, then all 60 in one seeded order: D01..D60.
 export function draw(runs, seed = SEED, perArm = PER_ARM) {
-  const picked = ARMS.flatMap((arm) => {
+  const picked = LABEL_ARMS.flatMap((arm) => {
     const pool = runs.filter((r) => r.ok && r.arm === arm && MODELS.includes(r.model)).sort((a, b) => a.id.localeCompare(b.id));
     if (pool.length < perArm) throw new Error(`${arm}: only ${pool.length} finished runs, ${perArm} needed`);
     return shuffle(pool, seed).slice(0, perArm);

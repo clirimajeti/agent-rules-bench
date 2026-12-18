@@ -13,6 +13,7 @@ node --input-type=module -e '
     fs.writeFileSync(s.file, parts.join("\n"));
   }
 ' "$CONV/plugin/conventions.mjs"
+bash "$BENCH_STUDY_DIR/arms/lint-doc.sh" finish
 bash "$BENCH_STUDY_DIR/arms/install.sh"
 [ "${BENCH_NO_INSTALL:-}" = 1 ] && exit 0 # arms.test.mjs: no n8n install, so no lint to add the rules to
 node "$BENCH_STUDY_DIR/arms/rules-in-lint.mjs" "$CONV"

@@ -13,7 +13,7 @@ const isStrList = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => type
 export function validateStudy(s, studyDir) {
   const errs = [];
   if (!s || typeof s !== 'object' || Array.isArray(s)) return ['the study must be a JSON object'];
-  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed', 'cleanRun', 'results'];
+  const known = ['name', 'description', 'repo', 'workdir', 'tasks', 'arms', 'baselineArm', 'models', 'repeats', 'maxTurns', 'allowedTools', 'eval', 'fix', 'build', 'verify', 'designRules', 'sequence', 'seed', 'cleanRun', 'sandbox', 'results'];
   for (const k of Object.keys(s)) if (!known.includes(k)) errs.push(`unknown key "${k}"`);
   if (typeof s.name !== 'string' || !NAME.test(s.name)) errs.push('name must be lowercase letters, digits and "-"');
   if (!s.repo || typeof s.repo.source !== 'string' || !s.repo.source) errs.push('repo.source must be a git URL or a local path');
@@ -66,6 +66,7 @@ export function validateStudy(s, studyDir) {
   if (s.repeats !== undefined && !(Number.isInteger(s.repeats) && s.repeats > 0)) errs.push('repeats must be a positive integer');
   if (s.maxTurns !== undefined && !(Number.isInteger(s.maxTurns) && s.maxTurns > 0)) errs.push('maxTurns must be a positive integer');
   if (s.allowedTools !== undefined && !isStrList(s.allowedTools)) errs.push('allowedTools must be a non-empty list');
+  if (s.sandbox !== undefined && (typeof s.sandbox !== 'object' || s.sandbox === null || Array.isArray(s.sandbox))) errs.push('sandbox must be an object of Claude Code sandbox settings');
   if (!Array.isArray(s.eval) || !s.eval.length) errs.push('eval must list at least one checker, or there is nothing to measure');
   else s.eval.forEach((e, i) => {
     const at = `eval[${i}]`;

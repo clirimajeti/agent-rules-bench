@@ -1,0 +1,177 @@
+diff --git a/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts b/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
+index 4845baa8ab..6e1bdee6f0 100644
+--- a/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
++++ b/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
+@@ -589,6 +589,51 @@ describe('FavoritesService', () => {
+ 		});
+ 	});
+ 
++	describe('addFavorites', () => {
++		it('should add new resources and skip existing, missing, and over-limit ones', async () => {
++			const existing = [{ resourceId: 'a', resourceType: 'workflow' }] as UserFavorite[];
++			repo.findByUser.mockResolvedValue(existing);
++			repo.create.mockReturnValue(mock<UserFavorite>());
++			workflowRepository.existsBy.mockImplementation(async ({ id }) => id !== 'missing');
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'a', resourceType: 'workflow' },
++				{ resourceId: 'missing', resourceType: 'workflow' },
++				{ resourceId: 'b', resourceType: 'workflow' },
++				{ resourceId: 'b', resourceType: 'workflow' },
++			]);
++
++			expect(result.added).toEqual([{ resourceId: 'b', resourceType: 'workflow' }]);
++			expect(result.skipped.map((s) => s.reason)).toEqual([
++				'already_favorite',
++				'not_found',
++				'already_favorite',
++			]);
++			expect(repo.save).toHaveBeenCalledTimes(1);
++		});
++
++		it('should not exceed the favorites limit', async () => {
++			repo.findByUser.mockResolvedValue(
++				Array.from({ length: 199 }, (_, i) => ({
++					resourceId: `r${i}`,
++					resourceType: 'workflow',
++				})) as UserFavorite[],
++			);
++			repo.create.mockReturnValue(mock<UserFavorite>());
++			workflowRepository.existsBy.mockResolvedValue(true);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'x', resourceType: 'workflow' },
++				{ resourceId: 'y', resourceType: 'workflow' },
++			]);
++
++			expect(result.added).toEqual([{ resourceId: 'x', resourceType: 'workflow' }]);
++			expect(result.skipped).toEqual([
++				{ resourceId: 'y', resourceType: 'workflow', reason: 'limit_reached' },
++			]);
++		});
++	});
++
+ 	describe('removeFavorite', () => {
+ 		it('should remove an existing favorite', async () => {
+ 			const favorite = mock<UserFavorite>();
+diff --git a/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts b/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts
+new file mode 100644
+index 0000000000..f783875178
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/add-favorites-bulk.dto.ts
+@@ -0,0 +1,14 @@
++import { Z, FAVORITE_RESOURCE_TYPES } from '@n8n/api-types';
++import { z } from 'zod';
++
++export class AddFavoritesBulkDto extends Z.class({
++	resources: z
++		.array(
++			z.object({
++				resourceId: z.string(),
++				resourceType: z.enum(FAVORITE_RESOURCE_TYPES),
++			}),
++		)
++		.min(1)
++		.max(200),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/favorites.controller.ts b/packages/cli/src/modules/favorites/favorites.controller.ts
+index 652104ae6c..f5c6dde99e 100644
+--- a/packages/cli/src/modules/favorites/favorites.controller.ts
++++ b/packages/cli/src/modules/favorites/favorites.controller.ts
+@@ -5,6 +5,7 @@ import { Body, Delete, Get, Param, Post, RestController } from '@n8n/decorators'
+ import { BadRequestError } from '@n8n/errors';
+ 
+ import { AddFavoriteDto } from './dto/add-favorite.dto';
++import { AddFavoritesBulkDto } from './dto/add-favorites-bulk.dto';
+ import { FavoritesService } from './favorites.service';
+ 
+ function isFavoriteResourceType(value: string): value is FavoriteResourceType {
+@@ -25,6 +26,11 @@ export class FavoritesController {
+ 		return await this.favoritesService.addFavorite(req.user.id, body.resourceId, body.resourceType);
+ 	}
+ 
++	@Post('/bulk')
++	async addFavorites(req: AuthenticatedRequest, _res: unknown, @Body body: AddFavoritesBulkDto) {
++		return await this.favoritesService.addFavorites(req.user.id, body.resources);
++	}
++
+ 	@Delete('/:resourceType/:resourceId')
+ 	async removeFavorite(
+ 		req: AuthenticatedRequest,
+diff --git a/packages/cli/src/modules/favorites/favorites.service.ts b/packages/cli/src/modules/favorites/favorites.service.ts
+index b5d3e0107d..cbd3535eb4 100644
+--- a/packages/cli/src/modules/favorites/favorites.service.ts
++++ b/packages/cli/src/modules/favorites/favorites.service.ts
+@@ -211,10 +211,61 @@ export class FavoritesService {
+ 		return await this.userFavoriteRepository.save(favorite);
+ 	}
+ 
++	/**
++	 * Adds several favorites for a user. Skips duplicates, missing resources,
++	 * and resources that do not fit under the favorites limit.
++	 */
++	async addFavorites(userId: string, resources: Favorite[]) {
++		const added: Favorite[] = [];
++		const skipped: Array<
++			Favorite & { reason: 'already_favorite' | 'not_found' | 'limit_reached' }
++		> = [];
++
++		const current = await this.userFavoriteRepository.findByUser(userId);
++		const seen = new Set(current.map((f) => `${f.resourceType}:${f.resourceId}`));
++		let count = current.length;
++
++		for (const { resourceId, resourceType } of resources) {
++			const key = `${resourceType}:${resourceId}`;
++			const resource = { resourceId, resourceType };
++
++			if (seen.has(key)) {
++				skipped.push({ ...resource, reason: 'already_favorite' });
++				continue;
++			}
++			if (!(await this.resourceExists(resourceId, resourceType))) {
++				skipped.push({ ...resource, reason: 'not_found' });
++				continue;
++			}
++			if (count >= this.MAX_FAVORITES) {
++				skipped.push({ ...resource, reason: 'limit_reached' });
++				continue;
++			}
++
++			await this.userFavoriteRepository.save(
++				this.userFavoriteRepository.create({ userId, resourceId, resourceType }),
++			);
++			seen.add(key);
++			count++;
++			added.push(resource);
++		}
++
++		return { added, skipped };
++	}
++
+ 	private async assertResourceExists(
+ 		resourceId: string,
+ 		resourceType: FavoriteResourceType,
+ 	): Promise<void> {
++		if (!(await this.resourceExists(resourceId, resourceType))) {
++			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
++		}
++	}
++
++	private async resourceExists(
++		resourceId: string,
++		resourceType: FavoriteResourceType,
++	): Promise<boolean> {
+ 		let exists: boolean;
+ 
+ 		switch (resourceType) {
+@@ -233,9 +284,7 @@ export class FavoritesService {
+ 				break;
+ 		}
+ 
+-		if (!exists) {
+-			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
+-		}
++		return exists;
+ 	}
+ 
+ 	async removeFavorite(userId: string, resourceId: string, resourceType: FavoriteResourceType) {

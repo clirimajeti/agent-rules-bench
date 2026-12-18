@@ -1,0 +1,177 @@
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
+index 4ef9323118..1357df839b 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
+@@ -19,6 +19,7 @@ import type {
+ 	ILoadOptionsFunctions,
+ 	IHookFunctions,
+ 	IHttpRequestOptions,
++	INode,
+ 	INodeExecutionData,
+ 	INodePropertyOptions,
+ 	IWebhookFunctions,
+@@ -105,6 +106,27 @@ export function parseStringList(value: string): string[] {
+ 	return split(toString(value), /[\s,]+/);
+ }
+ 
++/** Parse a comma-separated list of submission IDs. Throw if it is empty or has a non-numeric ID. */
++export function parseSubmissionIds(node: INode, value: unknown, itemIndex?: number): number[] {
++	const parts = toString(value)
++		.split(',')
++		.map((part) => part.trim())
++		.filter((part) => part !== '');
++
++	if (parts.length === 0) {
++		throw new NodeOperationError(node, 'At least one submission ID is required', { itemIndex });
++	}
++
++	return parts.map((part) => {
++		if (!/^\d+$/.test(part)) {
++			throw new NodeOperationError(node, `Submission ID "${part}" is not a number`, {
++				itemIndex,
++			});
++		}
++		return Number(part);
++	});
++}
++
+ const matchWildcard = (value: string, pattern: string): boolean => {
+ 	return safeRegex.test(`^${escapeRegExp(pattern).replace('\\*', '.*')}$`, value);
+ };
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+index 6ad8e583ab..737f0f5301 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+@@ -17,6 +17,7 @@ import {
+ 	koBoToolboxRawRequest,
+ 	loadForms,
+ 	parseStringList,
++	parseSubmissionIds,
+ } from './GenericFunctions';
+ import { hookFields, hookOperations } from './HookDescription';
+ import { submissionFields, submissionOperations } from './SubmissionDescription';
+@@ -293,6 +294,35 @@ export class KoBoToolbox implements INodeType {
+ 						}),
+ 					];
+ 				}
++
++				if (operation === 'setValidationMany') {
++					// ----------------------------------
++					//          Submissions: setValidationMany
++					// ----------------------------------
++					const status = this.getNodeParameter('validationStatus', i);
++					const submissionIds = parseSubmissionIds(
++						this.getNode(),
++						this.getNodeParameter('submissionIds', i),
++						i,
++					);
++
++					await koBoToolboxApiRequest.call(this, {
++						method: 'PATCH',
++						url: `/api/v2/assets/${formId}/data/validation_statuses/`,
++						body: {
++							payload: {
++								submission_ids: submissionIds,
++								'validation_status.uid': status,
++							},
++						},
++					});
++
++					// The API answers with a count only, so a successful call means all IDs were updated
++					responseData = submissionIds.map((submissionId) => ({
++						submissionId,
++						updated: true,
++					}));
++				}
+ 			}
+ 
+ 			if (resource === 'hook') {
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+index a3c62bd03a..a555b57e48 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+@@ -42,6 +42,12 @@ export const submissionOperations: INodeProperties[] = [
+ 				description: 'Set the validation status of the submission',
+ 				action: 'Update the validation status for a submission',
+ 			},
++			{
++				name: 'Update Validation Status (Many)',
++				value: 'setValidationMany',
++				description: 'Set the validation status of many submissions at once',
++				action: 'Update the validation status for many submissions',
++			},
+ 		],
+ 		default: 'getAll',
+ 	},
+@@ -63,12 +69,27 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['get', 'delete', 'getValidation', 'setValidation', 'getAll'],
++				operation: ['get', 'delete', 'getValidation', 'setValidation', 'setValidationMany', 'getAll'],
+ 			},
+ 		},
+ 		description:
+ 			'Form ID (e.g. aSAvYreNzVEkrWg5Gdcvg). Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+ 	},
++	{
++		displayName: 'Submission IDs',
++		name: 'submissionIds',
++		type: 'string',
++		required: true,
++		default: '',
++		placeholder: 'e.g. 245128, 245129',
++		displayOptions: {
++			show: {
++				resource: ['submission'],
++				operation: ['setValidationMany'],
++			},
++		},
++		description: 'Comma-separated list of submission IDs (numbers)',
++	},
+ 	{
+ 		displayName: 'Submission ID',
+ 		name: 'submissionId',
+@@ -91,7 +112,7 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['setValidation'],
++				operation: ['setValidation', 'setValidationMany'],
+ 			},
+ 		},
+ 		default: '',
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/test/parseSubmissionIds.test.ts b/packages/nodes-base/nodes/KoBoToolbox/test/parseSubmissionIds.test.ts
+new file mode 100644
+index 0000000000..e128438cb3
+--- /dev/null
++++ b/packages/nodes-base/nodes/KoBoToolbox/test/parseSubmissionIds.test.ts
+@@ -0,0 +1,28 @@
++import { mock } from 'vitest-mock-extended';
++import type { INode } from 'n8n-workflow';
++
++import { parseSubmissionIds } from '../GenericFunctions';
++
++describe('parseSubmissionIds', () => {
++	const node = mock<INode>();
++
++	it('parses a comma-separated list and trims spaces', () => {
++		expect(parseSubmissionIds(node, '1, 22 ,333')).toEqual([1, 22, 333]);
++	});
++
++	it('ignores empty entries', () => {
++		expect(parseSubmissionIds(node, '1,,2,')).toEqual([1, 2]);
++	});
++
++	it('rejects an empty list', () => {
++		expect(() => parseSubmissionIds(node, '')).toThrow('At least one submission ID is required');
++		expect(() => parseSubmissionIds(node, ' , ')).toThrow(
++			'At least one submission ID is required',
++		);
++	});
++
++	it('rejects an ID that is not a number', () => {
++		expect(() => parseSubmissionIds(node, '1,abc')).toThrow('Submission ID "abc" is not a number');
++		expect(() => parseSubmissionIds(node, '1.5')).toThrow('is not a number');
++	});
++});

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cohenKappa, krippendorffAlpha, labelSection, majority, parseChecklists, questions, readSheet, sheetHtml } from '../plan8-labels.mjs';
 import { draw, practiceCodes } from '../plan8-prepare.mjs';
-import { ARMS } from '../plan8.mjs';
+import { ARMS, LABEL_ARMS } from '../plan8.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
 
@@ -29,7 +29,7 @@ test('majority of three; all different or no majority is unclear', () => {
 
 test('the checklists of Plan 8 parse, one list per task', () => {
   const c = parseChecklists(fs.readFileSync(path.join(ROOT, 'studies', 'n8n-feedback', 'checklists.md'), 'utf8'));
-  assert.deepEqual(Object.fromEntries(Object.entries(c).map(([t, xs]) => [t, xs.length])), { T1: 6, T2: 7, T3: 7, T4: 6 });
+  assert.deepEqual(Object.fromEntries(Object.entries(c).map(([t, xs]) => [t, xs.length])), { T1: 6, T2: 12, T3: 7, T4: 6 });
   assert.equal(c.T3[2], 'An empty list is rejected.');
 });
 
@@ -46,7 +46,7 @@ test('the draw: 12 runs per arm, 60 codes, the same every time, and it refuses t
   const d = draw(runs);
   assert.equal(d.length, 60);
   assert.deepEqual(d.map((x) => x.code), Array.from({ length: 60 }, (_, i) => `D${String(i + 1).padStart(2, '0')}`));
-  for (const arm of ARMS) assert.equal(d.filter((x) => x.run.arm === arm).length, 12);
+  for (const arm of LABEL_ARMS) assert.equal(d.filter((x) => x.run.arm === arm).length, 12);
   assert.equal(new Set(d.map((x) => x.run.id)).size, 60);
   assert.deepEqual(draw(runs).map((x) => x.run.id), d.map((x) => x.run.id));
   assert.throws(() => draw(runs.slice(9)), /prose: only 11 finished runs/);

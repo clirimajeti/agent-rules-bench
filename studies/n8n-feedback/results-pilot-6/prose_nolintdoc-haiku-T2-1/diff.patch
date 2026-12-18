@@ -1,0 +1,350 @@
+diff --git a/build-api-types.log b/build-api-types.log
+new file mode 100644
+index 0000000000..8ce54d671a
+--- /dev/null
++++ b/build-api-types.log
+@@ -0,0 +1,9 @@
++Error: ERR_PNPM_WORKSPACE_WALK_ERROR
++
++  × finding workspace projects
++  ╰─▶ Failed to walk workspace projects under /Users/Shared/clirimajeti-bench/
++      n8n-feedback/prose_nolintdoc: failed to match directory tree: failed to
++      read file at `Some("/Users/Shared/clirimajeti-bench/n8n-feedback/
++      prose_nolintdoc/packages/frontend/editor-ui/src/features/credentials")`:
++      Operation not permitted (os error 1)
++
+diff --git a/packages/cli/src/modules/favorites/__tests__/favorites.controller.test.ts b/packages/cli/src/modules/favorites/__tests__/favorites.controller.test.ts
+index e7ba2fdf11..403b3622ca 100644
+--- a/packages/cli/src/modules/favorites/__tests__/favorites.controller.test.ts
++++ b/packages/cli/src/modules/favorites/__tests__/favorites.controller.test.ts
+@@ -42,6 +42,19 @@ describe('FavoritesController', () => {
+ 		});
+ 	});
+ 
++	describe('addFavorites', () => {
++		it('should add several favorites for the authenticated user', async () => {
++			const result = { added: [], skipped: [] };
++			favoritesService.addFavorites.mockResolvedValue(result);
++			const favorites = [{ resourceId: 'res1', resourceType: 'workflow' as const }];
++
++			const response = await controller.addFavorites(req, undefined, { favorites });
++
++			expect(favoritesService.addFavorites).toHaveBeenCalledWith('user1', favorites);
++			expect(response).toBe(result);
++		});
++	});
++
+ 	describe('removeFavorite', () => {
+ 		it('should remove a favorite for the authenticated user', async () => {
+ 			favoritesService.removeFavorite.mockResolvedValue(undefined);
+diff --git a/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts b/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
+index 4845baa8ab..91dbad3806 100644
+--- a/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
++++ b/packages/cli/src/modules/favorites/__tests__/favorites.service.test.ts
+@@ -589,6 +589,156 @@ describe('FavoritesService', () => {
+ 		});
+ 	});
+ 
++	describe('addFavorites', () => {
++		beforeEach(() => {
++			repo.findByUser.mockResolvedValue([]);
++			repo.create.mockImplementation((input) => input as unknown as UserFavorite);
++			repo.save.mockImplementation(async (input) => input as never);
++		});
++
++		it('should add all valid resources and save them in one call', async () => {
++			workflowRepository.existsBy.mockResolvedValue(true);
++			projectRepository.existsBy.mockResolvedValue(true);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'p1', resourceType: 'project' },
++			]);
++
++			expect(result).toEqual({
++				added: [
++					{ resourceId: 'wf1', resourceType: 'workflow' },
++					{ resourceId: 'p1', resourceType: 'project' },
++				],
++				skipped: [],
++			});
++			expect(repo.save).toHaveBeenCalledTimes(1);
++			expect(repo.save.mock.calls[0][0]).toEqual([
++				{ userId: 'user1', resourceId: 'wf1', resourceType: 'workflow' },
++				{ userId: 'user1', resourceId: 'p1', resourceType: 'project' },
++			]);
++		});
++
++		it('should skip resources that are already favorites without checking they exist', async () => {
++			repo.findByUser.mockResolvedValue([
++				makeUserFavorite({ resourceId: 'wf1', resourceType: 'workflow' }),
++			]);
++			workflowRepository.existsBy.mockResolvedValue(true);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'wf2', resourceType: 'workflow' },
++			]);
++
++			expect(result).toEqual({
++				added: [{ resourceId: 'wf2', resourceType: 'workflow' }],
++				skipped: [{ resourceId: 'wf1', resourceType: 'workflow', reason: 'already_favorite' }],
++			});
++			expect(workflowRepository.existsBy).toHaveBeenCalledTimes(1);
++			expect(workflowRepository.existsBy).toHaveBeenCalledWith({ id: 'wf2' });
++		});
++
++		it('should skip resources that do not exist', async () => {
++			workflowRepository.existsBy.mockImplementation(async ({ id }) => id === 'wf1');
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'missing', resourceType: 'workflow' },
++			]);
++
++			expect(result).toEqual({
++				added: [{ resourceId: 'wf1', resourceType: 'workflow' }],
++				skipped: [{ resourceId: 'missing', resourceType: 'workflow', reason: 'not_found' }],
++			});
++		});
++
++		it('should check existence through the registered resolver for resolver-backed types', async () => {
++			agentResolver.exists.mockResolvedValue(false);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'a1', resourceType: 'agent' },
++			]);
++
++			expect(agentResolver.exists).toHaveBeenCalledWith('a1');
++			expect(result).toEqual({
++				added: [],
++				skipped: [{ resourceId: 'a1', resourceType: 'agent', reason: 'not_found' }],
++			});
++			expect(repo.save).not.toHaveBeenCalled();
++		});
++
++		it('should add only up to the favorites limit and skip the rest', async () => {
++			repo.findByUser.mockResolvedValue(
++				Array.from({ length: 198 }, (_, i) =>
++					makeUserFavorite({ id: i, resourceId: `old${i}`, resourceType: 'workflow' }),
++				),
++			);
++			workflowRepository.existsBy.mockResolvedValue(true);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'wf2', resourceType: 'workflow' },
++				{ resourceId: 'wf3', resourceType: 'workflow' },
++			]);
++
++			expect(result.added).toEqual([
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'wf2', resourceType: 'workflow' },
++			]);
++			expect(result.skipped).toEqual([
++				{ resourceId: 'wf3', resourceType: 'workflow', reason: 'limit_reached' },
++			]);
++			expect(repo.save).toHaveBeenCalledTimes(1);
++		});
++
++		it('should not count skipped resources against the limit', async () => {
++			repo.findByUser.mockResolvedValue(
++				Array.from({ length: 199 }, (_, i) =>
++					makeUserFavorite({ id: i, resourceId: `old${i}`, resourceType: 'workflow' }),
++				),
++			);
++			workflowRepository.existsBy.mockImplementation(async ({ id }) => id !== 'missing');
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'missing', resourceType: 'workflow' },
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++			]);
++
++			expect(result).toEqual({
++				added: [{ resourceId: 'wf1', resourceType: 'workflow' }],
++				skipped: [{ resourceId: 'missing', resourceType: 'workflow', reason: 'not_found' }],
++			});
++		});
++
++		it('should process a repeated resource only once', async () => {
++			workflowRepository.existsBy.mockResolvedValue(true);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++			]);
++
++			expect(result).toEqual({
++				added: [{ resourceId: 'wf1', resourceType: 'workflow' }],
++				skipped: [],
++			});
++			expect(workflowRepository.existsBy).toHaveBeenCalledTimes(1);
++		});
++
++		it('should not save anything when every resource is skipped', async () => {
++			repo.findByUser.mockResolvedValue([
++				makeUserFavorite({ resourceId: 'wf1', resourceType: 'workflow' }),
++			]);
++
++			const result = await service.addFavorites('user1', [
++				{ resourceId: 'wf1', resourceType: 'workflow' },
++			]);
++
++			expect(result.added).toEqual([]);
++			expect(repo.save).not.toHaveBeenCalled();
++		});
++	});
++
+ 	describe('removeFavorite', () => {
+ 		it('should remove an existing favorite', async () => {
+ 			const favorite = mock<UserFavorite>();
+diff --git a/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts b/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts
+new file mode 100644
+index 0000000000..cf2a425ada
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/add-favorites.dto.ts
+@@ -0,0 +1,17 @@
++import { Z, FAVORITE_RESOURCE_TYPES } from '@n8n/api-types';
++import { z } from 'zod';
++
++// Matches the per-user favorites limit, so one request cannot exceed it in size.
++const MAX_FAVORITES_PER_REQUEST = 200;
++
++export class AddFavoritesDto extends Z.class({
++	favorites: z
++		.array(
++			z.object({
++				resourceId: z.string(),
++				resourceType: z.enum(FAVORITE_RESOURCE_TYPES),
++			}),
++		)
++		.min(1)
++		.max(MAX_FAVORITES_PER_REQUEST),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/favorites.controller.ts b/packages/cli/src/modules/favorites/favorites.controller.ts
+index 652104ae6c..635ea72e04 100644
+--- a/packages/cli/src/modules/favorites/favorites.controller.ts
++++ b/packages/cli/src/modules/favorites/favorites.controller.ts
+@@ -5,6 +5,7 @@ import { Body, Delete, Get, Param, Post, RestController } from '@n8n/decorators'
+ import { BadRequestError } from '@n8n/errors';
+ 
+ import { AddFavoriteDto } from './dto/add-favorite.dto';
++import { AddFavoritesDto } from './dto/add-favorites.dto';
+ import { FavoritesService } from './favorites.service';
+ 
+ function isFavoriteResourceType(value: string): value is FavoriteResourceType {
+@@ -25,6 +26,11 @@ export class FavoritesController {
+ 		return await this.favoritesService.addFavorite(req.user.id, body.resourceId, body.resourceType);
+ 	}
+ 
++	@Post('/bulk')
++	async addFavorites(req: AuthenticatedRequest, _res: unknown, @Body body: AddFavoritesDto) {
++		return await this.favoritesService.addFavorites(req.user.id, body.favorites);
++	}
++
+ 	@Delete('/:resourceType/:resourceId')
+ 	async removeFavorite(
+ 		req: AuthenticatedRequest,
+diff --git a/packages/cli/src/modules/favorites/favorites.service.ts b/packages/cli/src/modules/favorites/favorites.service.ts
+index b5d3e0107d..432458ed74 100644
+--- a/packages/cli/src/modules/favorites/favorites.service.ts
++++ b/packages/cli/src/modules/favorites/favorites.service.ts
+@@ -21,6 +21,16 @@ import { BadRequestError, NotFoundError } from '@n8n/errors';
+ import { UserFavoriteRepository } from './database/repositories/user-favorite.repository';
+ type Favorite = { resourceId: string; resourceType: FavoriteResourceType };
+ 
++export type SkippedFavoriteReason = 'already_favorite' | 'not_found' | 'limit_reached';
++
++export interface AddFavoritesResult {
++	added: Favorite[];
++	skipped: Array<Favorite & { reason: SkippedFavoriteReason }>;
++}
++
++const favoriteKey = (favorite: Favorite): string =>
++	`${favorite.resourceType}:${favorite.resourceId}`;
++
+ const idsOfType = (favorites: Favorite[], type: FavoriteResourceType): string[] =>
+ 	favorites.filter((f) => f.resourceType === type).map((f) => f.resourceId);
+ 
+@@ -211,30 +221,68 @@ export class FavoritesService {
+ 		return await this.userFavoriteRepository.save(favorite);
+ 	}
+ 
++	/**
++	 * Adds several favorites at once. Skips resources that are already favorites,
++	 * that do not exist, or that would exceed the favorites limit.
++	 */
++	async addFavorites(userId: string, resources: Favorite[]): Promise<AddFavoritesResult> {
++		const existing = await this.userFavoriteRepository.findByUser(userId);
++		const existingKeys = new Set(existing.map(favoriteKey));
++		const availableSlots = this.MAX_FAVORITES - existing.length;
++
++		const added: Favorite[] = [];
++		const skipped: AddFavoritesResult['skipped'] = [];
++		const seen = new Set<string>();
++
++		for (const resource of resources) {
++			const key = favoriteKey(resource);
++			if (seen.has(key)) continue;
++			seen.add(key);
++
++			if (existingKeys.has(key)) {
++				skipped.push({ ...resource, reason: 'already_favorite' });
++			} else if (!(await this.resourceExists(resource.resourceId, resource.resourceType))) {
++				skipped.push({ ...resource, reason: 'not_found' });
++			} else if (added.length >= availableSlots) {
++				skipped.push({ ...resource, reason: 'limit_reached' });
++			} else {
++				added.push(resource);
++			}
++		}
++
++		if (added.length > 0) {
++			const favorites = this.userFavoriteRepository.create(
++				added.map((resource) => ({ userId, ...resource })),
++			);
++			await this.userFavoriteRepository.save(favorites);
++		}
++
++		return { added, skipped };
++	}
++
+ 	private async assertResourceExists(
+ 		resourceId: string,
+ 		resourceType: FavoriteResourceType,
+ 	): Promise<void> {
+-		let exists: boolean;
++		if (!(await this.resourceExists(resourceId, resourceType))) {
++			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
++		}
++	}
+ 
++	private async resourceExists(
++		resourceId: string,
++		resourceType: FavoriteResourceType,
++	): Promise<boolean> {
+ 		switch (resourceType) {
+ 			case 'workflow':
+-				exists = await this.workflowRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.workflowRepository.existsBy({ id: resourceId });
+ 			case 'project':
+-				exists = await this.projectRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.projectRepository.existsBy({ id: resourceId });
+ 			case 'folder':
+-				exists = await this.folderRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.folderRepository.existsBy({ id: resourceId });
+ 			case 'dataTable':
+ 			case 'agent':
+-				exists = (await this.resourceResolvers.get(resourceType)?.exists(resourceId)) ?? false;
+-				break;
+-		}
+-
+-		if (!exists) {
+-			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);
++				return (await this.resourceResolvers.get(resourceType)?.exists(resourceId)) ?? false;
+ 		}
+ 	}
+ 

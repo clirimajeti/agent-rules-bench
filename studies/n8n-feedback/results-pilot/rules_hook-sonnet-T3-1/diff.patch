@@ -1,0 +1,131 @@
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+index 6ad8e583ab..c83f69b2ad 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+@@ -6,7 +6,7 @@ import type {
+ 	INodeType,
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
+-import { NodeConnectionTypes } from 'n8n-workflow';
++import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+ 
+ import { fileFields, fileOperations } from './FileDescription';
+ import { formFields, formOperations } from './FormDescription';
+@@ -293,6 +293,56 @@ export class KoBoToolbox implements INodeType {
+ 						}),
+ 					];
+ 				}
++
++				if (operation === 'setValidationMany') {
++					// ----------------------------------
++					//          Submissions: setValidationMany
++					// ----------------------------------
++					const rawIds = this.getNodeParameter('submissionIds', i);
++					const status = this.getNodeParameter('validationStatus', i);
++
++					// Empty segments (e.g. a trailing comma) are ignored.
++					const segments = (typeof rawIds === 'string' ? rawIds : '')
++						.split(',')
++						.map((id) => id.trim())
++						.filter((id) => id !== '');
++
++					if (segments.length === 0) {
++						throw new NodeOperationError(this.getNode(), 'The list of submission IDs is empty', {
++							itemIndex: i,
++							description: 'Enter at least one submission ID, separated by commas',
++						});
++					}
++
++					const invalidIds = segments.filter((id) => !/^\d+$/.test(id));
++					if (invalidIds.length > 0) {
++						throw new NodeOperationError(
++							this.getNode(),
++							`These submission IDs are not numbers: ${invalidIds.join(', ')}`,
++							{ itemIndex: i },
++						);
++					}
++
++					responseData = [];
++					for (const id of new Set(segments)) {
++						try {
++							await koBoToolboxApiRequest.call(this, {
++								method: 'PATCH',
++								url: `/api/v2/assets/${formId}/data/${id}/validation_status/`,
++								body: {
++									'validation_status.uid': status,
++								},
++							});
++							responseData.push({ submissionId: id, updated: true });
++						} catch (error) {
++							responseData.push({
++								submissionId: id,
++								updated: false,
++								error: error instanceof Error ? error.message : String(error),
++							});
++						}
++					}
++				}
+ 			}
+ 
+ 			if (resource === 'hook') {
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+index a3c62bd03a..df5e0154af 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+@@ -36,6 +36,12 @@ export const submissionOperations: INodeProperties[] = [
+ 				description: 'Get the validation status for the submission',
+ 				action: 'Get the validation status for a submission',
+ 			},
++			{
++				name: 'Update Many Validation Statuses',
++				value: 'setValidationMany',
++				description: 'Set the validation status of many submissions',
++				action: 'Update the validation status for many submissions',
++			},
+ 			{
+ 				name: 'Update Validation Status',
+ 				value: 'setValidation',
+@@ -63,12 +69,33 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['get', 'delete', 'getValidation', 'setValidation', 'getAll'],
++				operation: [
++					'get',
++					'delete',
++					'getValidation',
++					'setValidation',
++					'setValidationMany',
++					'getAll',
++				],
+ 			},
+ 		},
+ 		description:
+ 			'Form ID (e.g. aSAvYreNzVEkrWg5Gdcvg). Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+ 	},
++	{
++		displayName: 'Submission IDs',
++		name: 'submissionIds',
++		type: 'string',
++		required: true,
++		default: '',
++		displayOptions: {
++			show: {
++				resource: ['submission'],
++				operation: ['setValidationMany'],
++			},
++		},
++		description: 'Comma-separated list of submission IDs (numbers, e.g. 245128,245129)',
++	},
+ 	{
+ 		displayName: 'Submission ID',
+ 		name: 'submissionId',
+@@ -91,7 +118,7 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['setValidation'],
++				operation: ['setValidation', 'setValidationMany'],
+ 			},
+ 		},
+ 		default: '',

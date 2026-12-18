@@ -1,0 +1,226 @@
+diff --git a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+index 4e991f8c34..bc5e412c1a 100644
+--- a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
++++ b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+@@ -22,7 +22,12 @@ import type {
+ 	MemberCreationAdditionalFields,
+ 	MemberUpdateFields,
+ } from './descriptions/MemberDescription';
+-import { memberFields, memberOperations } from './descriptions/MemberDescription';
++import {
++	MEMBER_STATUS_INVITED,
++	isBitwardenMember,
++	memberFields,
++	memberOperations,
++} from './descriptions/MemberDescription';
+ import {
+ 	bitwardenApiRequest as tokenlessBitwardenApiRequest,
+ 	getAccessToken,
+@@ -495,6 +500,60 @@ export class Bitwarden implements INodeType {
+ 						{ itemData: { item: i } },
+ 					);
+ 					returnData.push(...executionData);
++				} else if (operation === 'resendInvitations') {
++					// ----------------------------------
++					//       member: resendInvitations
++					// ----------------------------------
++
++					// This operation ignores input items, so run it once.
++					if (i > 0) break;
++
++					const listResponse = await bitwardenApiRequest.call(
++						this,
++						'GET',
++						'/public/members',
++						{},
++						{},
++					);
++					const members: unknown[] = Array.isArray(listResponse.data) ? listResponse.data : [];
++					const pendingMembers = members
++						.filter(isBitwardenMember)
++						.filter((member) => member.status === MEMBER_STATUS_INVITED);
++
++					if (!pendingMembers.length) {
++						throw new NodeOperationError(
++							this.getNode(),
++							'This organization has no pending members. No invitations were resent.',
++							{ itemIndex: i },
++						);
++					}
++
++					// Record each result so one failed resend does not stop the others.
++					const results: IDataObject[] = [];
++					for (const member of pendingMembers) {
++						try {
++							await bitwardenApiRequest.call(
++								this,
++								'POST',
++								`/public/members/${member.id}/re-invite`,
++								{},
++								{},
++							);
++							results.push({ email: member.email, success: true });
++						} catch (error) {
++							results.push({
++								email: member.email,
++								success: false,
++								error: error instanceof Error ? error.message : String(error),
++							});
++						}
++					}
++
++					const executionData = this.helpers.constructExecutionMetaData(
++						this.helpers.returnJsonArray(results),
++						{ itemData: { item: i } },
++					);
++					returnData.push(...executionData);
+ 				} else if (operation === 'update') {
+ 					// ----------------------------------
+ 					//       member: update
+diff --git a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+index 923140e6b5..65895140d0 100644
+--- a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
++++ b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+@@ -33,6 +33,11 @@ export const memberOperations: INodeProperties[] = [
+ 				value: 'getAll',
+ 				action: 'Get many members',
+ 			},
++			{
++				name: 'Resend Invitations',
++				value: 'resendInvitations',
++				action: 'Resend invitations to pending members',
++			},
+ 			{
+ 				name: 'Update',
+ 				value: 'update',
+@@ -292,3 +297,26 @@ type MemberSchema = {
+ export type MemberUpdateFields = Omit<MemberSchema, 'email'>;
+ 
+ export type MemberCreationAdditionalFields = Omit<MemberSchema, 'email'>;
++
++/** A member as returned by the `GET /public/members` endpoint. */
++export type BitwardenMember = {
++	id: string;
++	email: string;
++	status: number;
++};
++
++/** Member status value for a member whose invitation is pending. */
++export const MEMBER_STATUS_INVITED = 0;
++
++export function isBitwardenMember(value: unknown): value is BitwardenMember {
++	return (
++		typeof value === 'object' &&
++		value !== null &&
++		'id' in value &&
++		typeof value.id === 'string' &&
++		'email' in value &&
++		typeof value.email === 'string' &&
++		'status' in value &&
++		typeof value.status === 'number'
++	);
++}
+diff --git a/packages/nodes-base/nodes/Bitwarden/test/MemberResendInvitations.test.ts b/packages/nodes-base/nodes/Bitwarden/test/MemberResendInvitations.test.ts
+new file mode 100644
+index 0000000000..572a8a7252
+--- /dev/null
++++ b/packages/nodes-base/nodes/Bitwarden/test/MemberResendInvitations.test.ts
+@@ -0,0 +1,98 @@
++import type { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
++import { mock } from 'vitest-mock-extended';
++
++import { Bitwarden } from '../Bitwarden.node';
++
++const BASE_URL = 'https://bw.example.com/api';
++const TOKEN_URL = 'https://bw.example.com/identity/connect/token';
++
++type Member = { id: string; email: string; status: number };
++
++function createContext(members: Member[], inputItemCount = 1) {
++	const ctx = mock<IExecuteFunctions>();
++	const request = vi.fn(async (options: { uri: string; method: string }) => {
++		if (options.uri === TOKEN_URL) return { access_token: 'token' };
++		if (options.uri === `${BASE_URL}/public/members` && options.method === 'GET') {
++			return { data: members };
++		}
++		const reinvite = options.uri.match(/^https:\/\/bw\.example\.com\/api\/public\/members\/(.+)\/re-invite$/);
++		if (reinvite && options.method === 'POST') {
++			const member = members.find((m) => m.id === reinvite[1]);
++			if (member?.email.startsWith('fail')) throw new Error('delivery failed');
++			return {};
++		}
++		throw new Error(`Unexpected request: ${options.method} ${options.uri}`);
++	});
++
++	ctx.getInputData.mockReturnValue(Array.from({ length: inputItemCount }, () => ({ json: {} })));
++	ctx.getNodeParameter.mockImplementation((name: string) => {
++		if (name === 'resource') return 'member';
++		if (name === 'operation') return 'resendInvitations';
++		throw new Error(`Unexpected parameter: ${name}`);
++	});
++	ctx.getCredentials.mockResolvedValue({
++		environment: 'selfHosted',
++		domain: 'https://bw.example.com',
++		clientId: 'client',
++		clientSecret: 'secret',
++	});
++	ctx.getNode.mockReturnValue({ name: 'Bitwarden', type: 'n8n-nodes-base.bitwarden' } as never);
++
++	const helpers = {
++		request,
++		returnJsonArray: (data: object | object[]) =>
++			(Array.isArray(data) ? data : [data]).map((json) => ({ json })),
++		constructExecutionMetaData: (items: INodeExecutionData[]) => items,
++	};
++	Object.defineProperty(ctx, 'helpers', { value: helpers, configurable: true });
++
++	return { ctx: ctx as unknown as IExecuteFunctions, request };
++}
++
++describe('Bitwarden member: resendInvitations', () => {
++	const members: Member[] = [
++		{ id: '1', email: 'pending-one@example.com', status: 0 },
++		{ id: '2', email: 'confirmed@example.com', status: 2 },
++		{ id: '3', email: 'fail-pending@example.com', status: 0 },
++	];
++
++	it('resends invitations only to pending members and reports each result', async () => {
++		const { ctx, request } = createContext(members);
++
++		const [output] = await new Bitwarden().execute.call(ctx);
++
++		const posts = request.mock.calls
++			.map(([options]) => options)
++			.filter((options) => options.uri.endsWith('/re-invite'));
++		expect(posts.map((options) => options.uri)).toEqual([
++			`${BASE_URL}/public/members/1/re-invite`,
++			`${BASE_URL}/public/members/3/re-invite`,
++		]);
++
++		expect(output).toHaveLength(2);
++		expect(output[0].json).toEqual({ email: 'pending-one@example.com', success: true });
++		expect(output[1].json.email).toBe('fail-pending@example.com');
++		expect(output[1].json.success).toBe(false);
++		expect(output[1].json.error).toBeTruthy();
++	});
++
++	it('throws a clear error and sends nothing when there are no pending members', async () => {
++		const { ctx, request } = createContext([{ id: '2', email: 'confirmed@example.com', status: 2 }]);
++
++		await expect(new Bitwarden().execute.call(ctx)).rejects.toThrow(
++			'This organization has no pending members. No invitations were resent.',
++		);
++		expect(request.mock.calls.some(([options]) => options.uri.endsWith('/re-invite'))).toBe(false);
++	});
++
++	it('runs once when the workflow has several input items', async () => {
++		const { ctx, request } = createContext(members, 3);
++
++		const [output] = await new Bitwarden().execute.call(ctx);
++
++		expect(output).toHaveLength(2);
++		expect(
++			request.mock.calls.filter(([options]) => options.uri.endsWith('/re-invite')),
++		).toHaveLength(2);
++	});
++});

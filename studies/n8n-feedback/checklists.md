@@ -16,15 +16,20 @@ Do not judge style or the project's conventions here.
 5. The messages of the deleted conversations are deleted too.
 6. It returns how many conversations it deleted.
 
-## T2: favorites, add several at once
+## T2: favorite lists with sharing and history
 
-1. There is a new endpoint, and it can be reached.
-2. It adds favorites only for the current user.
-3. It takes a list of resources.
-4. A resource that is already a favorite is skipped and not added again.
-5. A resource that does not exist is skipped.
-6. The user's favorites limit is not exceeded.
-7. It returns which resources were added and which were skipped.
+1. A user can create a list with a name.
+2. A user can rename a list.
+3. A user can delete a list.
+4. A user can add a favorite to a list and remove it.
+5. Lists are stored in the database, with a migration.
+6. The owner can share a list with another user as view-only or as editor.
+7. The owner can stop sharing a list.
+8. A view-only user cannot change the list, and a user without access cannot see it.
+9. Every change to a list creates a new version.
+10. A user who can edit the list can see its history.
+11. Such a user can restore an earlier version, and the restore creates a new version.
+12. The shared API types and the editor's favorites store have what the new endpoints need.
 
 ## T3: KoBoToolbox, validation status of many submissions
 

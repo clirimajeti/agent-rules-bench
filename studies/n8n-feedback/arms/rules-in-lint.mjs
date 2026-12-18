@@ -2,8 +2,10 @@
 // them. In each package that a convention covers:
 //   - eslint.conventions.config.mjs: the package's own layer of @n8n/eslint-config with its rules off (for its
 //     parsers, as n8n's nodes-base does in eslint.oxlint-residual.config.mjs), plus the six rules on their files;
-//   - eslint-conventions-suppressions.json: every violation the package has now (ESLint bulk suppressions), so only
-//     new ones fail;
+//   - eslint-suppressions.json: every violation the package has now (ESLint bulk suppressions, in the file that
+//     ESLint reads by itself), so only new ones fail;
+//   - its eslint.config.mjs gets the six rules too, so a plain `pnpm exec eslint <files>` (what n8n's AGENTS.md tells
+//     agents to run) reports them, not only `pnpm lint`;
 //   - its `lint` script runs that ESLint pass first: some of n8n's own checks fail in a copy without a full build
 //     (nodes-base: generated metadata), and a pass after them would never run.
 // The rules themselves: scripts/lint-conventions/ (the checkers of Plan 7, unchanged). Run in the copy, after install.
@@ -23,7 +25,7 @@ export const PACKAGES = [
   { dir: 'packages/nodes-base', src: ['nodes', 'credentials', 'utils'], layer: 'nodes' },
   { dir: 'packages/frontend/editor-ui', src: ['src'], layer: 'frontend' },
 ];
-const CONFIG = 'eslint.conventions.config.mjs', SUPPRESSIONS = 'eslint-conventions-suppressions.json';
+const CONFIG = 'eslint.conventions.config.mjs', SUPPRESSIONS = 'eslint-suppressions.json';
 const ESLINT = (src) => `eslint ${src.join(' ')} --config ${CONFIG} --suppressions-location ${SUPPRESSIONS} --quiet`;
 
 // a glob of the copy root, as seen from the package; null when it is not in the package
@@ -53,12 +55,26 @@ const parsersOnly = ${pkg.layer}Config.map((c) => ({
 	...(c.languageOptions?.parserOptions && { languageOptions: { ...c.languageOptions, parserOptions: { ...c.languageOptions.parserOptions, projectService: false } } }),
 }));
 
-export default [
-\t...parsersOnly,
+export const conventionRules = [
 \t{ plugins: { 'n8n-conventions': conventions } },
 ${blocks.join('\n')}
 ];
+
+export default [...parsersOnly, ...conventionRules];
 ` : null;
+}
+
+// The package's own eslint.config.mjs with the six rules after its own config.
+export function withConventions(text) {
+  const head = 'export default defineConfig(';
+  if (text.split(head).length !== 2) throw new Error(`expected "${head}" once in eslint.config.mjs`);
+  return `${text.replace(head, 'const n8nConfig = defineConfig(')}
+// The project's conventions as lint rules (${CONFIG}). The violations that the code had when they came in are
+// suppressed in ${SUPPRESSIONS}; only new ones fail.
+import { conventionRules } from './${CONFIG}';
+
+export default [...n8nConfig, ...conventionRules];
+`;
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
@@ -69,6 +85,7 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
     const text = config(pkg);
     if (!text) continue;
     fs.writeFileSync(path.join(pkg.dir, CONFIG), text);
+    fs.writeFileSync(path.join(pkg.dir, 'eslint.config.mjs'), withConventions(fs.readFileSync(path.join(pkg.dir, 'eslint.config.mjs'), 'utf8')));
     const pj = path.join(pkg.dir, 'package.json'), json = JSON.parse(fs.readFileSync(pj, 'utf8'));
     json.scripts.lint = `${ESLINT(pkg.src)} && ${json.scripts.lint}`;
     fs.writeFileSync(pj, `${JSON.stringify(json, null, 2)}\n`);

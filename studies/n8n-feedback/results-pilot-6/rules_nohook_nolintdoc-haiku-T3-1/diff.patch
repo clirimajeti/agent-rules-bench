@@ -1,0 +1,463 @@
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
+index 4ef9323118..54ad701229 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
+@@ -101,6 +101,13 @@ function parseGeoPoint(geoPoint: string): null | number[] {
+ 	return null;
+ }
+ 
++// Split a comma-separated ID list. Keep empty entries, so the caller can reject them.
++export function parseSubmissionIdList(value: unknown): string[] {
++	const trimmed = trim(toString(value));
++	if (trimmed === '') return [];
++	return split(trimmed, ',').map((id) => trim(id));
++}
++
+ export function parseStringList(value: string): string[] {
+ 	return split(toString(value), /[\s,]+/);
+ }
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+index 6ad8e583ab..8508584c2c 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
+@@ -6,7 +6,7 @@ import type {
+ 	INodeType,
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
+-import { NodeConnectionTypes } from 'n8n-workflow';
++import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+ 
+ import { fileFields, fileOperations } from './FileDescription';
+ import { formFields, formOperations } from './FormDescription';
+@@ -17,6 +17,7 @@ import {
+ 	koBoToolboxRawRequest,
+ 	loadForms,
+ 	parseStringList,
++	parseSubmissionIdList,
+ } from './GenericFunctions';
+ import { hookFields, hookOperations } from './HookDescription';
+ import { submissionFields, submissionOperations } from './SubmissionDescription';
+@@ -276,6 +277,52 @@ export class KoBoToolbox implements INodeType {
+ 					];
+ 				}
+ 
++				if (operation === 'setValidationMany') {
++					// ----------------------------------
++					//          Submissions: setValidationMany
++					// ----------------------------------
++					const submissionIds = parseSubmissionIdList(this.getNodeParameter('submissionIds', i));
++					const status = this.getNodeParameter('validationStatus', i);
++					if (typeof status !== 'string') {
++						throw new NodeOperationError(this.getNode(), 'Validation status must be a string', {
++							itemIndex: i,
++						});
++					}
++
++					if (submissionIds.length === 0) {
++						throw new NodeOperationError(this.getNode(), 'Enter at least one submission ID', {
++							itemIndex: i,
++						});
++					}
++
++					const invalidIds = submissionIds.filter((id) => !/^\d+$/.test(id));
++					if (invalidIds.length > 0) {
++						throw new NodeOperationError(
++							this.getNode(),
++							`Submission IDs must be numbers. Invalid values: ${invalidIds.map((id) => `"${id}"`).join(', ')}`,
++							{ itemIndex: i },
++						);
++					}
++
++					// Check every ID before the first request. A bad list then changes nothing.
++					responseData = [];
++					for (const submissionId of submissionIds) {
++						try {
++							await koBoToolboxApiRequest.call(this, {
++								method: 'PATCH',
++								url: `/api/v2/assets/${formId}/data/${submissionId}/validation_status/`,
++								body: {
++									'validation_status.uid': status,
++								},
++							});
++							responseData.push({ submissionId, updated: true });
++						} catch (error) {
++							if (!this.continueOnFail()) throw error;
++							responseData.push({ submissionId, updated: false, error: error.message });
++						}
++					}
++				}
++
+ 				if (operation === 'setValidation') {
+ 					// ----------------------------------
+ 					//          Submissions: setValidation
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+index a3c62bd03a..b09be4b6e0 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
+@@ -42,6 +42,12 @@ export const submissionOperations: INodeProperties[] = [
+ 				description: 'Set the validation status of the submission',
+ 				action: 'Update the validation status for a submission',
+ 			},
++			{
++				name: 'Update Validation Status (Many)',
++				value: 'setValidationMany',
++				description: 'Set the validation status of many submissions',
++				action: 'Update the validation status for many submissions',
++			},
+ 		],
+ 		default: 'getAll',
+ 	},
+@@ -63,7 +69,14 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['get', 'delete', 'getValidation', 'setValidation', 'getAll'],
++				operation: [
++					'get',
++					'delete',
++					'getValidation',
++					'setValidation',
++					'setValidationMany',
++					'getAll',
++				],
+ 			},
+ 		},
+ 		description:
+@@ -83,6 +96,21 @@ export const submissionFields: INodeProperties[] = [
+ 		},
+ 		description: 'Submission ID (number, e.g. 245128)',
+ 	},
++	{
++		displayName: 'Submission IDs',
++		name: 'submissionIds',
++		type: 'string',
++		required: true,
++		default: '',
++		placeholder: 'e.g. 245128, 245129, 245130',
++		displayOptions: {
++			show: {
++				resource: ['submission'],
++				operation: ['setValidationMany'],
++			},
++		},
++		description: 'Comma-separated list of submission IDs. Each ID must be a number.',
++	},
+ 	{
+ 		displayName: 'Validation Status',
+ 		name: 'validationStatus',
+@@ -91,7 +119,7 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['setValidation'],
++				operation: ['setValidation', 'setValidationMany'],
+ 			},
+ 		},
+ 		default: '',
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/__schema__/v1.0.0/submission/getAll.json b/packages/nodes-base/nodes/KoBoToolbox/__schema__/v1.0.0/submission/getAll.json
+index 5d381e2a58..e2c2e27bc8 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/__schema__/v1.0.0/submission/getAll.json
++++ b/packages/nodes-base/nodes/KoBoToolbox/__schema__/v1.0.0/submission/getAll.json
+@@ -1,130 +1,130 @@
+ {
+-    "type": "object",
+-    "properties": {
+-        "__version__": {
+-            "type": "string"
+-        },
+-        "_attachments": {
+-            "type": "array",
+-            "items": {
+-                "type": "object",
+-                "properties": {
+-                    "download_large_url": {
+-                        "type": "string"
+-                    },
+-                    "download_medium_url": {
+-                        "type": "string"
+-                    },
+-                    "download_small_url": {
+-                        "type": "string"
+-                    },
+-                    "download_url": {
+-                        "type": "string"
+-                    },
+-                    "filename": {
+-                        "type": "string"
+-                    },
+-                    "id": {
+-                        "type": "integer"
+-                    },
+-                    "instance": {
+-                        "type": "integer"
+-                    },
+-                    "mimetype": {
+-                        "type": "string"
+-                    },
+-                    "question_xpath": {
+-                        "type": "string"
+-                    },
+-                    "xform": {
+-                        "type": "integer"
+-                    }
+-                }
+-            }
+-        },
+-        "_id": {
+-            "type": "integer"
+-        },
+-        "_status": {
+-            "type": "string"
+-        },
+-        "_submission_time": {
+-            "type": "string"
+-        },
+-        "_uuid": {
+-            "type": "string"
+-        },
+-        "_validation_status": {
+-            "type": "object",
+-            "properties": {
+-                "by_whom": {
+-                    "type": "string"
+-                },
+-                "color": {
+-                    "type": "string"
+-                },
+-                "label": {
+-                    "type": "string"
+-                },
+-                "timestamp": {
+-                    "type": "integer"
+-                },
+-                "uid": {
+-                    "type": "string"
+-                }
+-            }
+-        },
+-        "_xform_id_string": {
+-            "type": "string"
+-        },
+-        "description": {
+-            "type": "string"
+-        },
+-        "deviceid": {
+-            "type": "string"
+-        },
+-        "end": {
+-            "type": "string"
+-        },
+-        "formhub/uuid": {
+-            "type": "string"
+-        },
+-        "gps_note": {
+-            "type": "string"
+-        },
+-        "infra_categ": {
+-            "type": "string"
+-        },
+-        "infra_subtype": {
+-            "type": "string"
+-        },
+-        "location": {
+-            "type": "string"
+-        },
+-        "meta/instanceID": {
+-            "type": "string"
+-        },
+-        "personal_QR_code": {
+-            "type": "string"
+-        },
+-        "pic1": {
+-            "type": "string"
+-        },
+-        "pic2": {
+-            "type": "string"
+-        },
+-        "q2nd_pic": {
+-            "type": "string"
+-        },
+-        "start": {
+-            "type": "string"
+-        },
+-        "today": {
+-            "type": "string"
+-        },
+-        "username": {
+-            "type": "string"
+-        }
+-    },
+-    "version": 1
++	"type": "object",
++	"properties": {
++		"__version__": {
++			"type": "string"
++		},
++		"_attachments": {
++			"type": "array",
++			"items": {
++				"type": "object",
++				"properties": {
++					"download_large_url": {
++						"type": "string"
++					},
++					"download_medium_url": {
++						"type": "string"
++					},
++					"download_small_url": {
++						"type": "string"
++					},
++					"download_url": {
++						"type": "string"
++					},
++					"filename": {
++						"type": "string"
++					},
++					"id": {
++						"type": "integer"
++					},
++					"instance": {
++						"type": "integer"
++					},
++					"mimetype": {
++						"type": "string"
++					},
++					"question_xpath": {
++						"type": "string"
++					},
++					"xform": {
++						"type": "integer"
++					}
++				}
++			}
++		},
++		"_id": {
++			"type": "integer"
++		},
++		"_status": {
++			"type": "string"
++		},
++		"_submission_time": {
++			"type": "string"
++		},
++		"_uuid": {
++			"type": "string"
++		},
++		"_validation_status": {
++			"type": "object",
++			"properties": {
++				"by_whom": {
++					"type": "string"
++				},
++				"color": {
++					"type": "string"
++				},
++				"label": {
++					"type": "string"
++				},
++				"timestamp": {
++					"type": "integer"
++				},
++				"uid": {
++					"type": "string"
++				}
++			}
++		},
++		"_xform_id_string": {
++			"type": "string"
++		},
++		"description": {
++			"type": "string"
++		},
++		"deviceid": {
++			"type": "string"
++		},
++		"end": {
++			"type": "string"
++		},
++		"formhub/uuid": {
++			"type": "string"
++		},
++		"gps_note": {
++			"type": "string"
++		},
++		"infra_categ": {
++			"type": "string"
++		},
++		"infra_subtype": {
++			"type": "string"
++		},
++		"location": {
++			"type": "string"
++		},
++		"meta/instanceID": {
++			"type": "string"
++		},
++		"personal_QR_code": {
++			"type": "string"
++		},
++		"pic1": {
++			"type": "string"
++		},
++		"pic2": {
++			"type": "string"
++		},
++		"q2nd_pic": {
++			"type": "string"
++		},
++		"start": {
++			"type": "string"
++		},
++		"today": {
++			"type": "string"
++		},
++		"username": {
++			"type": "string"
++		}
++	},
++	"version": 1
+ }
+diff --git a/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts b/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
+index 461c221693..9f5c094049 100644
+--- a/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
++++ b/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
+@@ -1,6 +1,11 @@
+ import type { IExecuteFunctions, IDataObject } from 'n8n-workflow';
+ import { NodeOperationError } from 'n8n-workflow';
+-import { validateAttachmentUrl, downloadAttachments, formatSubmission } from '../GenericFunctions';
++import {
++	validateAttachmentUrl,
++	downloadAttachments,
++	formatSubmission,
++	parseSubmissionIdList,
++} from '../GenericFunctions';
+ import type { Mock } from 'vitest';
+ 
+ describe('KoBoToolbox GenericFunctions', () => {
+@@ -26,6 +31,26 @@ describe('KoBoToolbox GenericFunctions', () => {
+ 		});
+ 	});
+ 
++	describe('parseSubmissionIdList', () => {
++		it('returns an empty list for a blank value', () => {
++			expect(parseSubmissionIdList('')).toEqual([]);
++			expect(parseSubmissionIdList('   ')).toEqual([]);
++		});
++
++		it('splits and trims comma-separated IDs', () => {
++			expect(parseSubmissionIdList('245128, 245129 ,245130')).toEqual([
++				'245128',
++				'245129',
++				'245130',
++			]);
++		});
++
++		it('keeps empty entries so the caller can reject them', () => {
++			expect(parseSubmissionIdList('1,,2')).toEqual(['1', '', '2']);
++			expect(parseSubmissionIdList('1,2,')).toEqual(['1', '2', '']);
++		});
++	});
++
+ 	describe('validateAttachmentUrl', () => {
+ 		describe('valid URLs', () => {
+ 			it('should accept URL with exact domain match', () => {

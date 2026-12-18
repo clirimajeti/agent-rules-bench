@@ -240,6 +240,12 @@ test('validateStudy checks the verify section', () => {
   assert.match(validateStudy({ ...base, verify: { steps: [{ name: 's', command: ['x'], setup: true }] } }, os.tmpdir()).join('\n'), /only setup steps/);
 });
 
+test('validateStudy takes a sandbox object only', () => {
+  const base = { name: 'x', repo: { source: 'x', commit: 'y' }, tasks: [{ id: 'T', prompt: 'p' }], arms: [{ id: 'a' }], eval: [{ name: 'e', format: 'eslint', command: ['x', '{files}'], extensions: ['.ts'] }] };
+  assert.deepEqual(validateStudy({ ...base, sandbox: { enabled: true } }, os.tmpdir()), []);
+  assert.match(validateStudy({ ...base, sandbox: true }, os.tmpdir()).join('\n'), /sandbox must be an object/);
+});
+
 test('sequence: a chain continues on its own code, counts each session\'s own lines, and reruns whole', async (t) => {
   const { file } = setup(t, {
     sequence: true, repeats: 2, build: undefined,

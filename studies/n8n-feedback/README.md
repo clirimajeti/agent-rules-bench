@@ -1,17 +1,17 @@
 # n8n-feedback
 
 Plan 8, [plan-8.md](../plan-8.md) (draft, not registered, no run done).
-Is the gain of Plan 7 the lint rule, or any feedback?
+Rules in prose or only in lint, and what makes the agent run the lint. Each rule lives in one place only.
 
 The project, tasks, conventions, checkers and verify steps are those of [n8n-conventions](../n8n-conventions/README.md), used from that folder and not copied.
 
 - `prose`: n8n as its maintainers ship it (Plan 7).
-- `prose_review`: the same, plus a Stop hook that asks the agent once to review its change against the written rules ([review-hook.mjs](review-hook.mjs)).
-- `prose_lint`: the same, plus the lint rules and the feedback loop of Plan 7.
-- `rules`: the rule blocks removed, the lint rules with the loop, two pointers (Plan 7).
 - `rules_nohook`: the rule blocks removed, no pointers, no hook; the rules are in n8n's own lint, with the violations n8n already has suppressed ([arms/rules-in-lint.mjs](arms/rules-in-lint.mjs)). The agent lints when it chooses.
+- `rules_hook`: `rules_nohook` plus the lint loop of Plan 7 ([arms/rules_hook.sh](arms/rules_hook.sh)).
+- `prose_nolintdoc` and `rules_nohook_nolintdoc`: `prose` and `rules_nohook` without the AGENTS.md bullet that tells the agent to lint ([arms/lint-doc.sh](arms/lint-doc.sh)); in every other arm the bullet begins "When you have finished your changes" instead of "Before committing".
 
-Every arm has n8n installed in its copy ([arms/install.sh](arms/install.sh)), and no prompt tells the agent what not to run.
+Every arm has n8n installed and built in its copy ([arms/install.sh](arms/install.sh), [arms/lint-build.sh](arms/lint-build.sh)), and no prompt tells the agent what not to run.
+The agent may run n8n's lint, typecheck, build, test and format scripts and read-only commands (`allowedTools` in the study), all in Claude Code's sandbox (`sandbox`).
 
 The requirement checklists for the hand check are in [checklists.md](checklists.md).
 

@@ -76,6 +76,9 @@ function agentProcess(study, spec, prompt, outBase, cmds) {
   }
   const args = ['-p', prompt, '--output-format', 'json', '--model', spec.model, '--max-turns', String(spec.maxTurns ?? study.maxTurns),
     '--permission-mode', 'acceptEdits', '--setting-sources', 'project,local', '--allowedTools', study.allowedTools.join(' ')];
+  // sandbox: Claude Code's own sandbox settings (macOS Seatbelt). With autoAllowBashIfSandboxed every shell command
+  // runs without approval, as for a developer who approves all, but writes stay in the copy and the network is closed.
+  if (study.sandbox) args.push('--settings', JSON.stringify({ sandbox: study.sandbox }));
   // For hooks of an arm: which session this is (task or fix), and where they may log next to its output.
   let env = { ...process.env, BENCH_SESSION: path.basename(outBase), BENCH_SESSION_OUT: outBase };
   // cleanRun.freshConfig: an empty Claude Code config folder and an empty HOME per session, kept next to the

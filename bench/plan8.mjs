@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The analysis of Plan 8 (studies/plan-8.md): n8n with prose, prose plus a self-review, prose plus the lint loop,
-// rules, and rules in n8n's own lint without hook or pointers. Writes studies/plan-8-results.md. Seeded. It reuses the statistics of Plans 6 and 7.
+// The analysis of Plan 8 (studies/plan-8.md): n8n's rules only in prose or only in its lint, with and without the
+// AGENTS.md bullet that tells the agent to lint, and the lint rules with the hook of Plan 7. Writes studies/plan-8-results.md. Seeded. It reuses the statistics of Plans 6 and 7.
 // The hand labels of the three raters (bench/plan8-labels.mjs) are added once all three sheets and the key are there.
 //
 //   node bench/plan8.mjs [--study file.json] [--out file.md]
@@ -18,21 +18,26 @@ import { readJsonl, transcriptIndex } from './plan6-prepare.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 export const STUDY = path.join(ROOT, 'studies', 'n8n-feedback', 'study.json');
-export const ARMS = ['prose', 'prose_review', 'prose_lint', 'rules', 'rules_nohook'];
+export const ARMS = ['prose', 'rules_nohook', 'rules_hook', 'prose_nolintdoc', 'rules_nohook_nolintdoc'];
+// The raters label 12 diffs of every arm, 60 in all.
+export const LABEL_ARMS = ARMS;
 export const MODELS = ['sonnet', 'haiku'];
 // [id, arm expected to violate more, the other arm]
-export const HYPOTHESES = [['H19', 'prose', 'prose_lint'], ['H20', 'prose_review', 'prose_lint'], ['H21', 'prose', 'rules_nohook']];
-const DESCRIPTIVE = [['prose', 'prose_review'], ['prose_lint', 'rules'], ['prose', 'rules'], ['rules_nohook', 'rules']];
+export const HYPOTHESES = [['H19', 'prose', 'rules_nohook'], ['H20', 'prose_nolintdoc', 'rules_nohook_nolintdoc'], ['H21', 'rules_nohook', 'rules_hook']];
+const DESCRIPTIVE = [['prose', 'rules_hook'], ['prose_nolintdoc', 'prose'], ['rules_nohook_nolintdoc', 'rules_nohook']];
 const ALPHA = 0.05, SEED = 20261217;
 
 // Primary outcome: a finding of a study rule; a linter error (a syntax error) is not a rule break.
 const ruleBreaks = (r) => (r.breaksAfterTaskAt ?? []).filter((f) => f.ruleId.startsWith('local/'));
 export const violating = (r) => ruleBreaks(r).length > 0;
+// A run counts only if its session ended well and it changed at least one file. A session that stops without code
+// (for example, it asks the user a question that nobody answers) did not follow the rules: it did not do the task.
+export const done = (r) => r.ok && r.changedFiles > 0;
 
 export function strata(runs, a, b) {
   const out = [];
   for (const model of MODELS) for (const task of [...new Set(runs.map((r) => r.task))].sort()) {
-    const side = (arm) => runs.filter((r) => r.ok && r.model === model && r.task === task && r.arm === arm);
+    const side = (arm) => runs.filter((r) => done(r) && r.model === model && r.task === task && r.arm === arm);
     const x = side(a), y = side(b);
     if (x.length && y.length) out.push({ model, task, x, y, n1: x.length, n2: y.length, x1: x.filter(violating).length, x2: y.filter(violating).length });
   }
@@ -44,7 +49,9 @@ export function problems(runs, study) {
   const out = [];
   const failed = runs.filter((r) => !r.ok);
   if (failed.length) out.push(`Left out because their session failed: ${failed.map((r) => r.id).join(', ')}.`);
-  const ok = runs.filter((r) => r.ok);
+  const empty = runs.filter((r) => r.ok && !(r.changedFiles > 0));
+  if (empty.length) out.push(`Left out because they changed no file: ${empty.map((r) => r.id).join(', ')}.`);
+  const ok = runs.filter(done);
   for (const arm of ARMS) for (const model of MODELS) for (const { id } of study.tasks) {
     const n = ok.filter((r) => r.arm === arm && r.model === model && r.task === id).length;
     if (n !== study.repeats) out.push(`${arm}, ${model}, ${id}: ${n} of ${study.repeats} runs.`);
@@ -55,22 +62,26 @@ export function problems(runs, study) {
     const ids = new Set(ok.filter((r) => r.model === m).map((r) => [...(r.modelIds ?? [])].sort().join('+')));
     if (ids.size > 1) out.push(`${m} resolved to more than one set of model ids: ${[...ids].join(', ')}.`);
   }
-  const odd = ok.filter((r) => (r.arm === 'prose_review' ? r.reviews !== 1 : r.reviews));
-  if (odd.length) out.push(`The review was not asked for exactly once in prose_review, or was asked for in another arm: ${odd.map((r) => `${r.id} (${r.reviews ?? 0}${r.capped ? ', capped' : ''})`).join(', ')}.`);
   return out;
 }
 
-// How the agent used lint in its task session, from the transcript: Bash calls that run a linter, and whether one of
-// their results named one of the six rules (n8n-conventions/<id>, the rule names of rules_nohook).
-const LINT = /\b(lint|eslint|oxlint)\b/;
+// How the agent used lint in its task session, from the transcript: Bash calls that ran a linter, and whether one of
+// their results named one of the six rules (n8n-conventions/<id>, the rule names of rules_nohook). A call that Claude
+// Code refused (an error result that is not the command's own "Exit code N") did not run, and a file name such as
+// eslint-conventions-suppressions.json is not a linter.
+const LINT = /\b(pnpm|npm|npx|yarn)\b[^;&|]*\blint(:\S+)?\b(?!-)|(^|[\s;&|(/])(eslint|oxlint)(\s|$)/;
+const text = (c) => (typeof c === 'string' ? c : (c ?? []).map((x) => x.text ?? '').join(' '));
 export function lintUse(entries) {
-  const ids = new Set();
+  const calls = new Set(), ran = new Set();
   let sawRule = false;
   for (const e of entries) for (const b of Array.isArray(e.message?.content) ? e.message.content : []) {
-    if (b.type === 'tool_use' && b.name === 'Bash' && LINT.test(String(b.input?.command ?? ''))) ids.add(b.id);
-    if (b.type === 'tool_result' && ids.has(b.tool_use_id) && JSON.stringify(b.content ?? '').includes('n8n-conventions/')) sawRule = true;
+    if (b.type === 'tool_use' && b.name === 'Bash' && LINT.test(String(b.input?.command ?? ''))) calls.add(b.id);
+    if (b.type === 'tool_result' && calls.has(b.tool_use_id) && !(b.is_error && !/^Exit code/.test(text(b.content)))) {
+      ran.add(b.tool_use_id);
+      if (text(b.content).includes('n8n-conventions/')) sawRule = true;
+    }
   }
-  return { lint: ids.size, sawRule };
+  return { lint: ran.size, sawRule };
 }
 
 // r.lintUse for every run whose task transcript is found (a clean session keeps it in its run folder)
@@ -93,7 +104,7 @@ const ratio = (ss, cost) => { const c = costRatio(ss, cost, { seed: SEED }); ret
 const head = (first) => [`| ${[...first, ...ARMS].join(' | ')} |`, `|${'---|'.repeat(first.length + ARMS.length)}`];
 
 export function analyse(runs, study, labels = null) {
-  const ok = runs.filter((r) => r.ok);
+  const ok = runs.filter(done);
   const of = (arm) => ok.filter((r) => r.arm === arm);
   const out = ['# Plan 8: results', '', 'Generated by `node bench/plan8.mjs`. Plan: `studies/plan-8.md`.', ''];
   const bad = problems(runs, study);
@@ -136,7 +147,7 @@ export function analyse(runs, study, labels = null) {
   out.push('', '## Violating runs per convention', '', ...head(['convention']));
   for (const id of [...new Set(ok.flatMap((r) => ruleBreaks(r).map((f) => f.ruleId)))].sort()) out.push(`| ${id.replace('local/', '')} | ${ARMS.map((a) => of(a).filter((r) => ruleBreaks(r).some((f) => f.ruleId === id)).length).join(' | ')} |`);
   out.push('');
-  if (labels) out.push(labelSection({ ...labels, runs: Object.fromEntries(runs.map((r) => [r.id, r])), arms: ARMS, seed: SEED }));
+  if (labels) out.push(labelSection({ ...labels, runs: Object.fromEntries(runs.map((r) => [r.id, r])), arms: LABEL_ARMS, seed: SEED }));
   else out.push('## Measurement checks: three raters', '', 'Not yet: the key or a sheet `labels-rater-<n>.csv` is missing in `studies/plan-8-labels/`.', '');
   return `${out.join('\n')}\n`;
 }
