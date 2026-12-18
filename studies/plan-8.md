@@ -135,7 +135,7 @@ So the plan uses 96.
 ## Outcomes
 
 - Primary: violating run (at least one finding of the six conventions on an added line in production code, after the task session and before any review fix). Linter errors, such as a syntax error, do not count; this was deviation D1 of Plan 7.
-- Secondary: total cost per run, cost of the task session alone, turns, violating runs per convention, loop catches, ignored catches, capped runs, verify outcome.
+- Secondary: violations per run (the number of findings of the six conventions, summed per arm, and per violating run), total cost per run, cost of the task session alone, turns, violating runs per convention, loop catches, ignored catches, capped runs, verify outcome.
 
 ## Hypotheses and tests
 

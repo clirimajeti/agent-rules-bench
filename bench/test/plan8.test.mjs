@@ -21,6 +21,7 @@ test('H19 to H21 test the right arms, in the right direction', () => {
   assert.match(md, /\| H20 \| rules_nohook 16\/32 .*\| rules_pointers 8\/32 .*\|/);
   assert.match(md, /\| H21 \| rules_nohook 16\/32 .*\| rules_hook 0\/32 .*\| yes \|/);
   assert.ok(!md.includes('Check first'));
+  assert.match(md, /\| rules_nohook \| 32 \| 0 \| 16 \| 16 \| 1\.0 \|/);
   assert.match(analyse(fake({ ...BROKEN, prose: 0 }), study), /\| H19 \| prose 0\/32 .*\| rules_nohook 16\/32 .*\| 1\.000 \| 1\.000 \| no \|/);
 });
 

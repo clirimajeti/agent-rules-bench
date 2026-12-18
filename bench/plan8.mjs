@@ -130,12 +130,13 @@ export function analyse(runs, study, labels = null) {
     if (ss.length) out.push(`| ${a} | ${ratio(ss, (r) => r.taskCost + r.fixCost)} | ${ratio(ss, (r) => r.taskCost)} |`);
   }
 
-  out.push('', '## Per arm', '', '| arm | runs | capped | violating | linter error only | left violating at the end | loop catches (runs) | ignored catches (runs) | mean turns | mean total cost | verify passes |', `|${'---|'.repeat(11)}`);
+  out.push('', '## Per arm', '', '| arm | runs | capped | violating | violations (sum) | violations per violating run | linter error only | left violating at the end | loop catches (runs) | ignored catches (runs) | mean turns | mean total cost | verify passes |', `|${'---|'.repeat(13)}`);
   for (const a of ARMS) {
     const rs = of(a);
     if (!rs.length) continue;
     const n = (f) => rs.filter(f).length, v = rs.map(verifyOk).filter((x) => x !== null);
-    out.push(`| ${[a, rs.length, n((r) => r.capped), n(violating), n((r) => r.breaksAfterTask > 0 && !violating(r)), n((r) => r.breaksFinal > 0), n((r) => r.hookCatches > 0), n((r) => r.ignoredCatches > 0), mean(rs.map((r) => r.turns)).toFixed(1), `$${mean(rs.map((r) => r.taskCost + r.fixCost)).toFixed(3)}`, v.length ? withCi(v.filter(Boolean).length, v.length) : 'not verified'].join(' | ')} |`);
+    const sum = rs.reduce((t, r) => t + ruleBreaks(r).length, 0);
+    out.push(`| ${[a, rs.length, n((r) => r.capped), n(violating), sum, n(violating) ? (sum / n(violating)).toFixed(1) : '-', n((r) => r.breaksAfterTask > 0 && !violating(r)), n((r) => r.breaksFinal > 0), n((r) => r.hookCatches > 0), n((r) => r.ignoredCatches > 0), mean(rs.map((r) => r.turns)).toFixed(1), `$${mean(rs.map((r) => r.taskCost + r.fixCost)).toFixed(3)}`, v.length ? withCi(v.filter(Boolean).length, v.length) : 'not verified'].join(' | ')} |`);
   }
 
   out.push('', '## Lint in the task session (from the transcripts)', '', '| arm | transcripts | ran lint (runs) | lint calls (mean) | a lint result named one of the six rules (runs) |', '|---|---|---|---|---|');
