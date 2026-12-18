@@ -1,6 +1,6 @@
 # n8n-feedback
 
-Plan 8, [plan-8.md](../plan-8.md) (final, not registered, pilots only).
+Plan 8, [plan-8.md](../plan-8.md) (registered on OSF: https://osf.io/w5q4k).
 Rules in prose or only in lint, and what makes the agent run the lint. Each rule lives in one place only.
 
 The project, tasks, conventions, checkers and verify steps are those of [n8n-conventions](../n8n-conventions/README.md), used from that folder and not copied.

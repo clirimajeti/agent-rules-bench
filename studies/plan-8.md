@@ -1,7 +1,7 @@
 # Analysis plan 8: rules in prose or in lint, and what makes the agent lint
 
-Status: final, for registration on OSF (2026-12-18).
-Not registered; pilots only, no real run done.
+Status: registered on OSF, https://osf.io/w5q4k (OSF Preregistration, 2026-12-18, from commit `d030205`, embargoed until 2027-08-01).
+Pilots only before registration; the real runs start after it.
 It becomes binding when it is registered on OSF, before the first real run.
 
 ## Question
@@ -212,7 +212,7 @@ The install needs about 3 GB per copy, from one pnpm store.
 2. Done: the author approved the requirement checklists (`n8n-feedback/checklists.md`) on 2026-12-17, with T2 replaced by the favorites task. T2 was replaced again after pilot 6 by favorite lists with sharing and history; the author approved its new twelve-item checklist on 2026-12-18.
 3. Done: the label sheets for three raters and their analysis (`bench/plan8-prepare.mjs`, `bench/plan8-labels.mjs`): one page per rater that opens in any browser without the repo, and Krippendorff's alpha, pairwise kappa, majority labels and met requirements in `bench/plan8.mjs`.
 4. Done: pilots 6 to 8, 1 run per arm, model and task (not analysed). Pilot 7 had the larger T2, and pilot 8 the turn cap of 100; `rules_pointers` ran in pilot 8 only, after the other arms. Pilots 1 to 5 (not analysed) tested earlier designs; see Decisions. The results are in `n8n-feedback/results-pilot-6`, `n8n-feedback/results-pilot-7` and `n8n-feedback/results-pilot`.
-5. Register on OSF (the author submits).
+5. Done: registered on OSF on 2026-12-18, https://osf.io/w5q4k, with `plan-8.md` and `n8n-feedback/checklists.md` from commit `d030205` attached.
 
 ## Decisions
 
