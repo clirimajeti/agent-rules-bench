@@ -1,8 +1,8 @@
 diff --git a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
-index 4e991f8c34..4d3510eb4f 100644
+index 4e991f8c34..3e32c4ee75 100644
 --- a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
 +++ b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
-@@ -30,6 +30,21 @@ import {
+@@ -30,6 +30,27 @@ import {
  	loadResource,
  } from './GenericFunctions';
  
@@ -21,19 +21,26 @@ index 4e991f8c34..4d3510eb4f 100644
 +	);
 +}
 +
++function getMemberSummaries(response: unknown): MemberSummary[] {
++	if (typeof response !== 'object' || response === null || !('data' in response)) return [];
++	const { data } = response;
++	return Array.isArray(data) ? data.filter(isMemberSummary) : [];
++}
++
  export class Bitwarden implements INodeType {
  	description: INodeTypeDescription = {
  		displayName: 'Bitwarden',
-@@ -541,6 +556,64 @@ export class Bitwarden implements INodeType {
+@@ -494,6 +515,51 @@ export class Bitwarden implements INodeType {
+ 						this.helpers.returnJsonArray(responseData as IDataObject[]),
  						{ itemData: { item: i } },
  					);
- 					returnData.push(...executionData);
-+				} else if (operation === 'resendPendingInvitations') {
++					returnData.push(...executionData);
++				} else if (operation === 'resendInvitations') {
 +					// ----------------------------------
-+					//       member: resendPendingInvitations
++					//       member: resendInvitations
 +					// ----------------------------------
 +
-+					// This operation acts on the whole organization, so run it once.
++					// This operation works on the whole organization, so run it once only.
 +					if (i > 0) continue;
 +
 +					const membersResponse: unknown = await bitwardenApiRequest.call(
@@ -43,18 +50,10 @@ index 4e991f8c34..4d3510eb4f 100644
 +						{},
 +						{},
 +					);
-+					const members: unknown[] =
-+						typeof membersResponse === 'object' &&
-+						membersResponse !== null &&
-+						'data' in membersResponse &&
-+						Array.isArray(membersResponse.data)
-+							? membersResponse.data
-+							: [];
++					const members = getMemberSummaries(membersResponse);
 +
 +					// Status 0 means the member is invited and has not accepted yet.
-+					const pendingMembers = members
-+						.filter(isMemberSummary)
-+						.filter((member) => member.status === 0);
++					const pendingMembers = members.filter((member) => member.status === 0);
 +
 +					if (!pendingMembers.length) {
 +						throw new NodeOperationError(
@@ -64,33 +63,27 @@ index 4e991f8c34..4d3510eb4f 100644
 +						);
 +					}
 +
++					const results: IDataObject[] = [];
++
 +					for (const { id, email } of pendingMembers) {
-+						let success = true;
-+
 +						try {
-+							await bitwardenApiRequest.call(
-+								this,
-+								'POST',
-+								`/public/members/${id}/reinvite`,
-+								{},
-+								{},
-+							);
++							await bitwardenApiRequest.call(this, 'POST', `/public/members/${id}/reinvite`, {}, {});
++							results.push({ email, success: true });
 +						} catch {
-+							success = false;
++							results.push({ email, success: false });
 +						}
-+
-+						returnData.push(
-+							...this.helpers.constructExecutionMetaData(
-+								this.helpers.returnJsonArray({ email, success }),
-+								{ itemData: { item: i } },
-+							),
-+						);
 +					}
- 				} else if (operation === 'updateGroups') {
++
++					const executionData = this.helpers.constructExecutionMetaData(
++						this.helpers.returnJsonArray(results),
++						{ itemData: { item: i } },
++					);
++
+ 					returnData.push(...executionData);
+ 				} else if (operation === 'update') {
  					// ----------------------------------
- 					//       member: updateGroups
 diff --git a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
-index 923140e6b5..ed5a5a1b7a 100644
+index 923140e6b5..1db2c86f0f 100644
 --- a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
 +++ b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
 @@ -33,6 +33,11 @@ export const memberOperations: INodeProperties[] = [
@@ -99,7 +92,7 @@ index 923140e6b5..ed5a5a1b7a 100644
  			},
 +			{
 +				name: 'Resend Pending Invitations',
-+				value: 'resendPendingInvitations',
++				value: 'resendInvitations',
 +				action: 'Resend invitations to all pending members',
 +			},
  			{

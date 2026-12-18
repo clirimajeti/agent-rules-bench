@@ -1,8 +1,8 @@
 diff --git a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
-index 4ef9323118..832b805e79 100644
+index 4ef9323118..ea6ec34c76 100644
 --- a/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
 +++ b/packages/nodes-base/nodes/KoBoToolbox/GenericFunctions.ts
-@@ -19,9 +19,11 @@ import type {
+@@ -19,6 +19,7 @@ import type {
  	ILoadOptionsFunctions,
  	IHookFunctions,
  	IHttpRequestOptions,
@@ -10,38 +10,38 @@ index 4ef9323118..832b805e79 100644
  	INodeExecutionData,
  	INodePropertyOptions,
  	IWebhookFunctions,
-+	NodeParameterValueType,
- } from 'n8n-workflow';
- import { NodeOperationError, safeRegex } from 'n8n-workflow';
- 
-@@ -105,6 +107,25 @@ export function parseStringList(value: string): string[] {
+@@ -105,6 +106,29 @@ export function parseStringList(value: string): string[] {
  	return split(toString(value), /[\s,]+/);
  }
  
-+// Parses a comma-separated list of numeric submission IDs. Rejects empty input and any non-numeric entry.
-+export function parseSubmissionIds(value: NodeParameterValueType, node: INode): string[] {
-+	const trimmed = trim(toString(value));
-+	if (!trimmed) {
++/**
++ * Parses a comma-separated list of submission IDs.
++ * Throws before any request is sent, so an invalid list changes nothing.
++ */
++export function parseSubmissionIds(node: INode, value: string): number[] {
++	const tokens = parseStringList(value).filter((token) => token !== '');
++
++	if (tokens.length === 0) {
 +		throw new NodeOperationError(node, 'Enter at least one submission ID');
 +	}
 +
-+	const ids = split(trimmed, ',').map((id) => trim(id));
-+	const invalid = ids.find((id) => !/^\d+$/.test(id));
-+	if (invalid !== undefined) {
++	const invalid = tokens.filter((token) => !/^\d+$/.test(token));
++	if (invalid.length > 0) {
 +		throw new NodeOperationError(
 +			node,
-+			`Invalid submission ID "${invalid}". Use numbers separated by commas.`,
++			`Submission IDs must be numbers. Invalid value: ${invalid.join(', ')}`,
 +		);
 +	}
 +
-+	return ids;
++	// Remove duplicates, keep the input order
++	return [...new Set(tokens.map((token) => Number(token)))];
 +}
 +
  const matchWildcard = (value: string, pattern: string): boolean => {
  	return safeRegex.test(`^${escapeRegExp(pattern).replace('\\*', '.*')}$`, value);
  };
 diff --git a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
-index 6ad8e583ab..db61978518 100644
+index 6ad8e583ab..66b92c39f7 100644
 --- a/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
 +++ b/packages/nodes-base/nodes/KoBoToolbox/KoBoToolbox.node.ts
 @@ -17,6 +17,7 @@ import {
@@ -52,22 +52,22 @@ index 6ad8e583ab..db61978518 100644
  } from './GenericFunctions';
  import { hookFields, hookOperations } from './HookDescription';
  import { submissionFields, submissionOperations } from './SubmissionDescription';
-@@ -293,6 +294,34 @@ export class KoBoToolbox implements INodeType {
+@@ -293,6 +294,35 @@ export class KoBoToolbox implements INodeType {
  						}),
  					];
  				}
 +
-+				if (operation === 'setValidationMany') {
++				if (operation === 'setValidationBulk') {
 +					// ----------------------------------
-+					//          Submissions: setValidationMany
++					//          Submissions: setValidationBulk
 +					// ----------------------------------
++					// Validate the whole list before the first request
 +					const submissionIds = parseSubmissionIds(
-+						this.getNodeParameter('submissionIds', i),
 +						this.getNode(),
++						this.getNodeParameter('submissionIds', i, ''),
 +					);
-+					const status = this.getNodeParameter('validationStatus', i);
++					const status = this.getNodeParameter('validationStatus', i, '');
 +
-+					// Update one submission at a time. Report each result, so one failure does not stop the rest.
 +					responseData = [];
 +					for (const submissionId of submissionIds) {
 +						try {
@@ -78,8 +78,9 @@ index 6ad8e583ab..db61978518 100644
 +									'validation_status.uid': status,
 +								},
 +							});
-+							responseData.push({ submissionId, updated: true, validationStatus: status });
++							responseData.push({ submissionId, updated: true });
 +						} catch (error) {
++							// Report the failure per submission. Other submissions still run.
 +							responseData.push({ submissionId, updated: false, error: error.message });
 +						}
 +					}
@@ -88,7 +89,7 @@ index 6ad8e583ab..db61978518 100644
  
  			if (resource === 'hook') {
 diff --git a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
-index a3c62bd03a..33a8f0b0c6 100644
+index a3c62bd03a..e55dc8b962 100644
 --- a/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
 +++ b/packages/nodes-base/nodes/KoBoToolbox/SubmissionDescription.ts
 @@ -42,6 +42,12 @@ export const submissionOperations: INodeProperties[] = [
@@ -97,8 +98,8 @@ index a3c62bd03a..33a8f0b0c6 100644
  			},
 +			{
 +				name: 'Update Validation Status of Many',
-+				value: 'setValidationMany',
-+				description: 'Set the validation status of many submissions of a form',
++				value: 'setValidationBulk',
++				description: 'Set the validation status of many submissions',
 +				action: 'Update the validation status for many submissions',
 +			},
  		],
@@ -114,15 +115,24 @@ index a3c62bd03a..33a8f0b0c6 100644
 +					'delete',
 +					'getValidation',
 +					'setValidation',
-+					'setValidationMany',
++					'setValidationBulk',
 +					'getAll',
 +				],
  			},
  		},
  		description:
-@@ -83,6 +96,21 @@ export const submissionFields: INodeProperties[] = [
+@@ -91,7 +104,7 @@ export const submissionFields: INodeProperties[] = [
+ 		displayOptions: {
+ 			show: {
+ 				resource: ['submission'],
+-				operation: ['setValidation'],
++				operation: ['setValidation', 'setValidationBulk'],
+ 			},
  		},
- 		description: 'Submission ID (number, e.g. 245128)',
+ 		default: '',
+@@ -128,6 +141,21 @@ export const submissionFields: INodeProperties[] = [
+ 		},
+ 		description: 'Whether to return all results or only up to a given limit',
  	},
 +	{
 +		displayName: 'Submission IDs',
@@ -133,29 +143,20 @@ index a3c62bd03a..33a8f0b0c6 100644
 +		displayOptions: {
 +			show: {
 +				resource: ['submission'],
-+				operation: ['setValidationMany'],
++				operation: ['setValidationBulk'],
 +			},
 +		},
-+		description:
-+			'Comma-separated list of submission IDs (numbers, e.g. 245128,245129,245130). Each submission is updated separately.',
++		placeholder: 'e.g. 245128, 245129, 245130',
++		description: 'Comma-separated list of submission IDs (numbers) to update',
 +	},
  	{
- 		displayName: 'Validation Status',
- 		name: 'validationStatus',
-@@ -91,7 +119,7 @@ export const submissionFields: INodeProperties[] = [
- 		displayOptions: {
- 			show: {
- 				resource: ['submission'],
--				operation: ['setValidation'],
-+				operation: ['setValidation', 'setValidationMany'],
- 			},
- 		},
- 		default: '',
+ 		displayName: 'Limit',
+ 		name: 'limit',
 diff --git a/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts b/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
-index 461c221693..7307a0732a 100644
+index 461c221693..c0ea6a07d6 100644
 --- a/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
 +++ b/packages/nodes-base/nodes/KoBoToolbox/test/GenericFunctions.test.ts
-@@ -1,9 +1,46 @@
+@@ -1,9 +1,50 @@
 -import type { IExecuteFunctions, IDataObject } from 'n8n-workflow';
 +import type { IExecuteFunctions, IDataObject, INode } from 'n8n-workflow';
  import { NodeOperationError } from 'n8n-workflow';
@@ -168,36 +169,40 @@ index 461c221693..7307a0732a 100644
 +} from '../GenericFunctions';
  import type { Mock } from 'vitest';
  
++const testNode = {
++	id: 'test-node',
++	name: 'KoBoToolbox',
++	type: 'n8n-nodes-base.koBoToolbox',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++} as INode;
++
  describe('KoBoToolbox GenericFunctions', () => {
 +	describe('parseSubmissionIds', () => {
-+		const node = { name: 'KoBoToolbox' } as INode;
-+
-+		it('splits a comma-separated list and trims spaces', () => {
-+			expect(parseSubmissionIds(' 245128, 245129 ,245130', node)).toEqual([
-+				'245128',
-+				'245129',
-+				'245130',
++		it('parses a comma-separated list of numbers', () => {
++			expect(parseSubmissionIds(testNode, '245128, 245129,245130')).toEqual([
++				245128, 245129, 245130,
 +			]);
 +		});
 +
-+		it('accepts a single ID', () => {
-+			expect(parseSubmissionIds('245128', node)).toEqual(['245128']);
++		it('ignores extra spaces and empty entries', () => {
++			expect(parseSubmissionIds(testNode, ' 1 ,, 2 ')).toEqual([1, 2]);
++		});
++
++		it('removes duplicate IDs and keeps the input order', () => {
++			expect(parseSubmissionIds(testNode, '3,1,3')).toEqual([3, 1]);
 +		});
 +
 +		it('rejects an empty list', () => {
-+			expect(() => parseSubmissionIds('', node)).toThrow(NodeOperationError);
-+			expect(() => parseSubmissionIds('   ', node)).toThrow(NodeOperationError);
++			expect(() => parseSubmissionIds(testNode, '')).toThrow(NodeOperationError);
++			expect(() => parseSubmissionIds(testNode, ' , ')).toThrow(NodeOperationError);
 +		});
 +
-+		it('rejects an entry that is not a number', () => {
-+			expect(() => parseSubmissionIds('245128, abc', node)).toThrow(NodeOperationError);
-+			expect(() => parseSubmissionIds('1.5', node)).toThrow(NodeOperationError);
-+			expect(() => parseSubmissionIds('-3', node)).toThrow(NodeOperationError);
-+		});
-+
-+		it('rejects empty entries between commas', () => {
-+			expect(() => parseSubmissionIds('1,,2', node)).toThrow(NodeOperationError);
-+			expect(() => parseSubmissionIds('1,2,', node)).toThrow(NodeOperationError);
++		it('rejects an ID that is not a number', () => {
++			expect(() => parseSubmissionIds(testNode, '1, abc, 2')).toThrow(NodeOperationError);
++			expect(() => parseSubmissionIds(testNode, '1.5')).toThrow(NodeOperationError);
++			expect(() => parseSubmissionIds(testNode, '-4')).toThrow(NodeOperationError);
 +		});
 +	});
 +

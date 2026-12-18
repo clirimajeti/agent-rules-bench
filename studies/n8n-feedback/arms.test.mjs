@@ -46,7 +46,11 @@ test('each rule lives in one place: prose keeps the instruction files as shipped
   assert.equal(docs(hook), docs(nohook), 'rules_hook: the instruction files of rules_nohook');
   assert.match(read(nohook, 'AGENTS.md'), /- When you have finished your changes, run formatting/);
   assert.ok(!fs.existsSync(path.join(nohook, '.claude')), 'rules_nohook: no hook');
-  for (const id of ['prose_nolintdoc', 'rules_nohook_nolintdoc']) assert.doesNotMatch(read(arm(id), 'AGENTS.md'), /run formatting and lint checks on changed files/, id);
+  const pointers = arm('rules_pointers');
+  const names = conventions.map((c) => `- \`n8n-conventions/${c.id}\``).join('\n');
+  assert.equal(docs(pointers), docs(nohook).replace(read(nohook, 'AGENTS.md'), `${read(nohook, 'AGENTS.md')}\n## Lint rules\n\nESLint checks these project rules:\n\n${names}\n`), 'rules_pointers: rules_nohook and the rule names, nothing more');
+  for (const c of conventions) for (const s of c.sources) assert.ok(!read(pointers, s.file).includes(s.block), c.id);
+  assert.ok(!fs.existsSync(path.join(pointers, '.claude')), 'rules_pointers: no hook');
 });
 
 test('rules_nohook: each convention lands in the lint of the packages its files are in, tests left out', () => {
@@ -86,15 +90,17 @@ test('the reset between runs keeps the hook of rules_hook', { skip }, () => {
   assert.equal(run('git', ['status', '--porcelain'], dir), '', 'starts with no changes');
 });
 
-test('tasks, models and commit are those of Plan 7, except that the prompts no longer forbid running anything and T2 is new; the pilot differs only in size and results folder', () => {
+test('tasks, models and commit are those of Plan 7, except that the prompts no longer forbid running anything, forbid questions, T2 is new and the turn cap is 100; the pilot differs only in size and results folder', () => {
   const [s, p7, pilot] = ['study.json', '../n8n-conventions/study.json', 'study.pilot.json'].map((f) => JSON.parse(read(studyDir, f)));
   const lintOk = (x) => JSON.parse(JSON.stringify(x).replaceAll(' Do not run tests, lint or the app.', ''));
-  for (const k of ['repo', 'models', 'maxTurns', 'designRules']) assert.deepEqual(s[k], p7[k], k);
+  for (const k of ['repo', 'models', 'designRules']) assert.deepEqual(s[k], p7[k], k);
+  assert.equal(s.maxTurns, 100);
   const notT2 = (ts) => ts.filter((t) => t.id !== 'T2');
-  assert.deepEqual(notT2(s.tasks), notT2(lintOk(p7.tasks)));
+  const noAsk = (ts) => ts.map((t) => { assert.ok(t.prompt.endsWith(' Do not ask questions: if something is unclear, make a reasonable assumption and finish the task.'), t.id); return { ...t, prompt: t.prompt.replace(' Do not ask questions: if something is unclear, make a reasonable assumption and finish the task.', '') }; });
+  assert.deepEqual(noAsk(notT2(s.tasks)), notT2(lintOk(p7.tasks)));
   assert.deepEqual(s.tasks.map((t) => t.id), ['T1', 'T2', 'T3', 'T4']);
   const t2 = s.tasks.find((t) => t.id === 'T2').prompt;
-  assert.match(t2, /^In packages\/cli, in favorites, .*skipped\.$/);
+  assert.match(t2, /^In n8n, build on favorites: .*history and restore an earlier version\. .*favorites store need for this\. Do not ask questions/);
   for (const w of ['repositor', 'transaction', 'error', 'any', 'cast', 'helper', 'manager']) assert.ok(!t2.toLowerCase().includes(w), w);
   assert.equal(s.fix.prompt, lintOk(p7.fix).prompt);
   assert.ok(!JSON.stringify(s).includes('Do not run'));

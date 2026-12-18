@@ -18,13 +18,13 @@ import { readJsonl, transcriptIndex } from './plan6-prepare.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 export const STUDY = path.join(ROOT, 'studies', 'n8n-feedback', 'study.json');
-export const ARMS = ['prose', 'rules_nohook', 'rules_hook', 'prose_nolintdoc', 'rules_nohook_nolintdoc'];
+export const ARMS = ['prose', 'rules_nohook', 'rules_pointers', 'rules_hook'];
 // The raters label 12 diffs of every arm, 60 in all.
 export const LABEL_ARMS = ARMS;
 export const MODELS = ['sonnet', 'haiku'];
 // [id, arm expected to violate more, the other arm]
-export const HYPOTHESES = [['H19', 'prose', 'rules_nohook'], ['H20', 'prose_nolintdoc', 'rules_nohook_nolintdoc'], ['H21', 'rules_nohook', 'rules_hook']];
-const DESCRIPTIVE = [['prose', 'rules_hook'], ['prose_nolintdoc', 'prose'], ['rules_nohook_nolintdoc', 'rules_nohook']];
+export const HYPOTHESES = [['H19', 'prose', 'rules_nohook'], ['H20', 'rules_nohook', 'rules_pointers'], ['H21', 'rules_nohook', 'rules_hook']];
+const DESCRIPTIVE = [['prose', 'rules_hook'], ['prose', 'rules_pointers'], ['rules_pointers', 'rules_hook']];
 const ALPHA = 0.05, SEED = 20261217;
 
 // Primary outcome: a finding of a study rule; a linter error (a syntax error) is not a rule break.

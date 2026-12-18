@@ -31,7 +31,7 @@ index 11ed99c723..788ac040dc 100644
  	type ChatSessionId,
  	type ChatHubMessageDto,
 diff --git a/packages/cli/src/modules/chat-hub/chat-hub.attachment.service.ts b/packages/cli/src/modules/chat-hub/chat-hub.attachment.service.ts
-index ea8a22db6c..77026c83a6 100644
+index ea8a22db6c..ef0cf0f341 100644
 --- a/packages/cli/src/modules/chat-hub/chat-hub.attachment.service.ts
 +++ b/packages/cli/src/modules/chat-hub/chat-hub.attachment.service.ts
 @@ -1,4 +1,5 @@
@@ -46,19 +46,19 @@ index ea8a22db6c..77026c83a6 100644
  
 +	/**
 +	 * Deletes all files attached to messages in the session.
-+	 * Reads inside the transaction that `ctx` carries.
++	 * Reads the messages inside the given operation context.
 +	 */
 +	async deleteAllBySessionIdInContext(sessionId: string, ctx: OperationContext): Promise<void> {
-+		const attachments = await this.messageRepository.getAttachmentsBySessionId(sessionId, ctx);
++		const messages = await this.messageRepository.getManyBySessionIdInContext(sessionId, ctx);
 +		// Attachment deletion cannot be rolled back, and the transaction doesn't cover it.
-+		await this.deleteAttachments(attachments);
++		await this.deleteAttachments(messages.flatMap((message) => message.attachments ?? []));
 +	}
 +
  	/**
  	 * Deletes all chat attachment files.
  	 */
 diff --git a/packages/cli/src/modules/chat-hub/chat-hub.controller.ts b/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
-index 04fc33a1ca..612f97470a 100644
+index 04fc33a1ca..ccbe804a5c 100644
 --- a/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
 +++ b/packages/cli/src/modules/chat-hub/chat-hub.controller.ts
 @@ -16,6 +16,8 @@ import {
@@ -70,7 +70,7 @@ index 04fc33a1ca..612f97470a 100644
  	ViewableMimeTypes,
  	type ChatSendMessageResponse,
  	type ChatReconnectResponse,
-@@ -382,6 +384,20 @@ export class ChatHubController {
+@@ -382,6 +384,21 @@ export class ChatHubController {
  		return await this.chatService.getConversation(req.user.id, sessionId);
  	}
  
@@ -85,6 +85,7 @@ index 04fc33a1ca..612f97470a 100644
 +			req.user.id,
 +			query.olderThanDays,
 +		);
++
 +		return { deletedCount };
 +	}
 +
@@ -92,7 +93,7 @@ index 04fc33a1ca..612f97470a 100644
  	@GlobalScope('chatHub:message')
  	async deleteConversation(
 diff --git a/packages/cli/src/modules/chat-hub/chat-hub.service.ts b/packages/cli/src/modules/chat-hub/chat-hub.service.ts
-index 93bf9df951..67443beeb9 100644
+index 93bf9df951..619cf9908d 100644
 --- a/packages/cli/src/modules/chat-hub/chat-hub.service.ts
 +++ b/packages/cli/src/modules/chat-hub/chat-hub.service.ts
 @@ -13,7 +13,7 @@ import {
@@ -112,7 +113,7 @@ index 93bf9df951..67443beeb9 100644
  	) {
  		this.logger = this.logger.scoped('chat-hub');
  	}
-@@ -399,6 +400,23 @@ export class ChatHubService {
+@@ -399,6 +400,24 @@ export class ChatHubService {
  		});
  	}
  
@@ -125,11 +126,12 @@ index 93bf9df951..67443beeb9 100644
 +
 +		return await this.txRunner.run({}, async (ctx) => {
 +			const ids = await this.sessionRepository.getIdsByOwnerLastMessageBefore(userId, cutoff, ctx);
++
 +			for (const id of ids) {
 +				await this.chatHubAttachmentService.deleteAllBySessionIdInContext(id, ctx);
 +			}
-+			await this.sessionRepository.deleteByIds(ids, ctx);
-+			return ids.length;
++
++			return await this.sessionRepository.deleteManyByOwner(userId, ids, ctx);
 +		});
 +	}
 +
@@ -137,7 +139,7 @@ index 93bf9df951..67443beeb9 100644
  		user: User,
  		model: ChatHubConversationModel,
 diff --git a/packages/cli/src/modules/chat-hub/chat-message.repository.ts b/packages/cli/src/modules/chat-hub/chat-message.repository.ts
-index fb368fb2e4..c4c0a0d446 100644
+index fb368fb2e4..98fc76c36e 100644
 --- a/packages/cli/src/modules/chat-hub/chat-message.repository.ts
 +++ b/packages/cli/src/modules/chat-hub/chat-message.repository.ts
 @@ -4,7 +4,13 @@ import type {
@@ -155,51 +157,55 @@ index fb368fb2e4..c4c0a0d446 100644
  import { Service } from '@n8n/di';
  import { DataSource, EntityManager } from '@n8n/typeorm';
  import { QueryDeepPartialEntity } from '@n8n/typeorm/query-builder/QueryPartialEntity';
-@@ -129,6 +135,13 @@ export class ChatHubMessageRepository extends BaseRepository<ChatHubMessage> {
- 		});
+@@ -121,6 +127,13 @@ export class ChatHubMessageRepository extends BaseRepository<ChatHubMessage> {
+ 		return await em.delete(ChatHubMessage, { id });
  	}
  
-+	async getAttachmentsBySessionId(sessionId: ChatSessionId, ctx: OperationContext) {
-+		const messages = await this.managerFor(ctx).find(ChatHubMessage, {
++	async getManyBySessionIdInContext(sessionId: string, ctx: OperationContext) {
++		return await this.managerFor(ctx).find(ChatHubMessage, {
 +			where: { sessionId },
++			order: { createdAt: 'ASC', id: 'DESC' },
 +		});
-+		return messages.flatMap((message) => message.attachments ?? []);
 +	}
 +
- 	async getOneById(
- 		id: ChatMessageId,
- 		sessionId: ChatSessionId,
+ 	async getManyBySessionId(sessionId: string, trx?: EntityManager) {
+ 		const em = trx ?? this.manager;
+ 		return await em.find(ChatHubMessage, {
 diff --git a/packages/cli/src/modules/chat-hub/chat-session.repository.ts b/packages/cli/src/modules/chat-hub/chat-session.repository.ts
-index f007f81594..8ff9aed125 100644
+index f007f81594..07b87b8ae8 100644
 --- a/packages/cli/src/modules/chat-hub/chat-session.repository.ts
 +++ b/packages/cli/src/modules/chat-hub/chat-session.repository.ts
-@@ -1,6 +1,6 @@
+@@ -1,4 +1,4 @@
 -import { BaseRepository, TransactionRunner } from '@n8n/db';
 +import { BaseRepository, TransactionRunner, type OperationContext } from '@n8n/db';
  import { Service } from '@n8n/di';
--import { DataSource, EntityManager } from '@n8n/typeorm';
-+import { DataSource, EntityManager, In, LessThan } from '@n8n/typeorm';
+ import { DataSource, EntityManager } from '@n8n/typeorm';
  
- import { NotFoundError } from '@n8n/errors';
- 
-@@ -89,6 +89,22 @@ export class ChatHubSessionRepository extends BaseRepository<ChatHubSession> {
+@@ -89,6 +89,29 @@ export class ChatHubSessionRepository extends BaseRepository<ChatHubSession> {
  		});
  	}
  
-+	async getIdsByOwnerLastMessageBefore(ownerId: string, cutoff: Date, ctx: OperationContext) {
-+		const em = this.managerFor(ctx);
-+		const sessions = await em.find(ChatHubSession, {
-+			where: { ownerId, lastMessageAt: LessThan(cutoff) },
-+			select: ['id'],
-+		});
-+		return sessions.map((s) => s.id);
++	async getIdsByOwnerLastMessageBefore(userId: string, cutoff: Date, ctx: OperationContext) {
++		const sessions = await this.managerFor(ctx)
++			.createQueryBuilder(ChatHubSession, 'session')
++			.select('session.id')
++			.where('session.ownerId = :userId', { userId })
++			.andWhere('session.lastMessageAt < :cutoff', { cutoff })
++			.getMany();
++		return sessions.map((session) => session.id);
 +	}
 +
-+	async deleteByIds(ids: string[], ctx: OperationContext) {
-+		if (ids.length === 0) return;
-+		const em = this.managerFor(ctx);
-+		// Messages are removed by the ON DELETE CASCADE foreign key
-+		await em.delete(ChatHubSession, { id: In(ids) });
++	async deleteManyByOwner(userId: string, ids: string[], ctx: OperationContext) {
++		if (ids.length === 0) return 0;
++		// Messages are removed by the ON DELETE CASCADE on their session
++		const result = await this.managerFor(ctx)
++			.createQueryBuilder()
++			.delete()
++			.from(ChatHubSession)
++			.where('id IN (:...ids)', { ids })
++			.andWhere('ownerId = :userId', { userId })
++			.execute();
++		return result.affected ?? 0;
 +	}
 +
  	async deleteAll(trx?: EntityManager) {

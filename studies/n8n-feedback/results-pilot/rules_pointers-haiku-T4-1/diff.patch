@@ -1,0 +1,190 @@
+diff --git a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+index 4e991f8c34..8b42d5780f 100644
+--- a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
++++ b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+@@ -28,6 +28,7 @@ import {
+ 	getAccessToken,
+ 	handleGetAll as tokenlessHandleGetAll,
+ 	loadResource,
++	resendPendingInvitations,
+ } from './GenericFunctions';
+ 
+ export class Bitwarden implements INodeType {
+@@ -113,6 +114,11 @@ export class Bitwarden implements INodeType {
+ 		const bitwardenApiRequest = partialRight(tokenlessBitwardenApiRequest, token);
+ 		const handleGetAll = partialRight(tokenlessHandleGetAll, token);
+ 
++		// Resend once for the whole organization, not once per input item.
++		if (resource === 'member' && operation === 'resendInvite') {
++			return [await resendPendingInvitations.call(this, token)];
++		}
++
+ 		for (let i = 0; i < items.length; i++) {
+ 			if (resource === 'collection') {
+ 				// *********************************************************************
+diff --git a/packages/nodes-base/nodes/Bitwarden/GenericFunctions.ts b/packages/nodes-base/nodes/Bitwarden/GenericFunctions.ts
+index db44352885..77874e96d4 100644
+--- a/packages/nodes-base/nodes/Bitwarden/GenericFunctions.ts
++++ b/packages/nodes-base/nodes/Bitwarden/GenericFunctions.ts
+@@ -3,11 +3,15 @@ import type {
+ 	IExecuteFunctions,
+ 	IHttpRequestMethods,
+ 	ILoadOptionsFunctions,
++	INodeExecutionData,
+ 	INodePropertyOptions,
+ 	IRequestOptions,
+ 	JsonObject,
+ } from 'n8n-workflow';
+-import { NodeApiError } from 'n8n-workflow';
++import { NodeApiError, NodeOperationError } from 'n8n-workflow';
++
++// Bitwarden member status 0 means the invitation is not accepted yet.
++const INVITED_STATUS = 0;
+ 
+ /**
+  * Return the access token URL based on the user's environment.
+@@ -125,6 +129,51 @@ export async function handleGetAll(
+ 	}
+ }
+ 
++/**
++ * Resend the invitation to every member whose invitation is still pending.
++ * Return one item per pending member. Throw if no member is pending.
++ */
++export async function resendPendingInvitations(
++	this: IExecuteFunctions,
++	token: string,
++): Promise<INodeExecutionData[]> {
++	const response: { data: Array<{ id: string; email: string; status: number }> } =
++		await bitwardenApiRequest.call(this, 'GET', '/public/members', {}, {}, token);
++	const { data } = response;
++
++	const pendingMembers = data.filter((member) => member.status === INVITED_STATUS);
++
++	if (pendingMembers.length === 0) {
++		throw new NodeOperationError(
++			this.getNode(),
++			'This organization has no pending members. There are no invitations to resend.',
++		);
++	}
++
++	const results: IDataObject[] = [];
++
++	for (const member of pendingMembers) {
++		try {
++			await bitwardenApiRequest.call(
++				this,
++				'POST',
++				`/public/members/${member.id}/resend-invite`,
++				{},
++				{},
++				token,
++			);
++			results.push({ email: member.email, success: true });
++		} catch (error) {
++			const message = error instanceof Error ? error.message : String(error);
++			results.push({ email: member.email, success: false, error: message });
++		}
++	}
++
++	return this.helpers.constructExecutionMetaData(this.helpers.returnJsonArray(results), {
++		itemData: { item: 0 },
++	});
++}
++
+ /**
+  * Load a resource so that it can be selected by name from a dropdown.
+  */
+diff --git a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+index 923140e6b5..4284df3e09 100644
+--- a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
++++ b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+@@ -33,6 +33,11 @@ export const memberOperations: INodeProperties[] = [
+ 				value: 'getAll',
+ 				action: 'Get many members',
+ 			},
++			{
++				name: 'Resend Invite',
++				value: 'resendInvite',
++				action: 'Resend invitations to pending members',
++			},
+ 			{
+ 				name: 'Update',
+ 				value: 'update',
+diff --git a/packages/nodes-base/nodes/Bitwarden/test/ResendInvitations.test.ts b/packages/nodes-base/nodes/Bitwarden/test/ResendInvitations.test.ts
+new file mode 100644
+index 0000000000..67ae46adc5
+--- /dev/null
++++ b/packages/nodes-base/nodes/Bitwarden/test/ResendInvitations.test.ts
+@@ -0,0 +1,71 @@
++import type { IExecuteFunctions } from 'n8n-workflow';
++import { NodeOperationError } from 'n8n-workflow';
++
++import { resendPendingInvitations } from '../GenericFunctions';
++
++type Member = { id: string; email: string; status: number };
++
++function createContext(members: Member[], failingIds: string[] = []) {
++	const request = vi.fn(async (options: { uri: string; method: string }) => {
++		if (options.uri.endsWith('/public/members') && options.method === 'GET') {
++			return { object: 'list', data: members };
++		}
++		const match = options.uri.match(/\/public\/members\/(.+)\/resend-invite$/);
++		if (match && options.method === 'POST') {
++			if (failingIds.includes(match[1])) {
++				throw new Error('Member not found');
++			}
++			return {};
++		}
++		throw new Error(`Unexpected request: ${options.method} ${options.uri}`);
++	});
++
++	const context = {
++		getCredentials: vi.fn(async () => ({ environment: 'cloudHosted' })),
++		getNode: vi.fn(() => ({ name: 'Bitwarden' })),
++		helpers: {
++			request,
++			returnJsonArray: (items: object[]) => items.map((json) => ({ json })),
++			constructExecutionMetaData: (data: unknown) => data,
++		},
++	} as unknown as IExecuteFunctions;
++
++	return { context, request };
++}
++
++describe('resendPendingInvitations', () => {
++	it('resends only to pending members and reports each result', async () => {
++		const { context, request } = createContext(
++			[
++				{ id: 'a', email: 'pending@example.com', status: 0 },
++				{ id: 'b', email: 'accepted@example.com', status: 1 },
++				{ id: 'c', email: 'failing@example.com', status: 0 },
++			],
++			['c'],
++		);
++
++		const result = await resendPendingInvitations.call(context, 'token');
++
++		expect(result).toEqual([
++			{ json: { email: 'pending@example.com', success: true } },
++			{ json: { email: 'failing@example.com', success: false, error: 'Member not found' } },
++		]);
++
++		const resendCalls = request.mock.calls.filter(([options]) => options.method === 'POST');
++		expect(resendCalls).toHaveLength(2);
++	});
++
++	it('throws a clear error when no member is pending', async () => {
++		const { context, request } = createContext([
++			{ id: 'b', email: 'accepted@example.com', status: 1 },
++		]);
++
++		await expect(resendPendingInvitations.call(context, 'token')).rejects.toThrow(
++			NodeOperationError,
++		);
++		await expect(resendPendingInvitations.call(context, 'token')).rejects.toThrow(
++			'This organization has no pending members.',
++		);
++		expect(request.mock.calls.some(([options]) => options.method === 'POST')).toBe(false);
++	});
++});

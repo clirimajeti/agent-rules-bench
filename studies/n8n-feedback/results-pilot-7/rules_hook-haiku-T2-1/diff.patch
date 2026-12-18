@@ -1,0 +1,1153 @@
+diff --git a/packages/@n8n/api-types/src/index.ts b/packages/@n8n/api-types/src/index.ts
+index 11ed99c723..7cfada8523 100644
+--- a/packages/@n8n/api-types/src/index.ts
++++ b/packages/@n8n/api-types/src/index.ts
+@@ -134,6 +134,22 @@ export type { SendWorkerStatusMessage } from './push/worker';
+ 
+ export type { FavoriteResourceType } from './schemas/favorites.schema';
+ export { FAVORITE_RESOURCE_TYPES } from './schemas/favorites.schema';
++export type {
++	FavoriteListAccess,
++	FavoriteListDetail,
++	FavoriteListItem,
++	FavoriteListItemRef,
++	FavoriteListShare,
++	FavoriteListShareRole,
++	FavoriteListSummary,
++	FavoriteListVersion,
++	FavoriteListVersionAction,
++} from './schemas/favorite-lists.schema';
++export {
++	FAVORITE_LIST_NAME_MAX_LENGTH,
++	FAVORITE_LIST_SHARE_ROLES,
++	FAVORITE_LIST_VERSION_ACTIONS,
++} from './schemas/favorite-lists.schema';
+ export {
+ 	AI_PREFERENCE_CONTENT_MAX_LENGTH,
+ 	AI_PREFERENCE_MAX_PER_SCOPE,
+diff --git a/packages/@n8n/api-types/src/schemas/favorite-lists.schema.ts b/packages/@n8n/api-types/src/schemas/favorite-lists.schema.ts
+new file mode 100644
+index 0000000000..b0bd22c3d3
+--- /dev/null
++++ b/packages/@n8n/api-types/src/schemas/favorite-lists.schema.ts
+@@ -0,0 +1,64 @@
++import type { FavoriteResourceType } from './favorites.schema';
++
++/** Maximum length of a favorite list name. */
++export const FAVORITE_LIST_NAME_MAX_LENGTH = 128;
++
++/** Roles that a list owner can grant to another user. */
++export const FAVORITE_LIST_SHARE_ROLES = ['viewer', 'editor'] as const;
++export type FavoriteListShareRole = (typeof FAVORITE_LIST_SHARE_ROLES)[number];
++
++/** The caller's access to a list. `owner` is never stored as a share. */
++export type FavoriteListAccess = 'owner' | FavoriteListShareRole;
++
++/** What a version records: the list was created, changed, or restored. */
++export const FAVORITE_LIST_VERSION_ACTIONS = ['created', 'updated', 'restored'] as const;
++export type FavoriteListVersionAction = (typeof FAVORITE_LIST_VERSION_ACTIONS)[number];
++
++/** A reference to a favorite, without any resolved metadata. */
++export interface FavoriteListItemRef {
++	resourceType: FavoriteResourceType;
++	resourceId: string;
++}
++
++/** A list item the caller can access, with its resolved name. */
++export interface FavoriteListItem extends FavoriteListItemRef {
++	resourceName: string;
++	resourceProjectId?: string;
++}
++
++export interface FavoriteListShare {
++	userId: string;
++	role: FavoriteListShareRole;
++}
++
++/** A list in the caller's list overview. Dates are ISO 8601 strings. */
++export interface FavoriteListSummary {
++	id: number;
++	name: string;
++	ownerId: string;
++	access: FavoriteListAccess;
++	/** The current version number. It increases by one for each change. */
++	version: number;
++	/** The number of stored items, including items the caller cannot access. */
++	itemCount: number;
++	createdAt: string;
++	updatedAt: string;
++}
++
++/** A list with its items. `shares` is filled only for the owner. */
++export interface FavoriteListDetail extends FavoriteListSummary {
++	items: FavoriteListItem[];
++	shares: FavoriteListShare[];
++}
++
++/** A stored snapshot of a list. History shows raw references and no names. */
++export interface FavoriteListVersion {
++	id: number;
++	version: number;
++	name: string;
++	items: FavoriteListItemRef[];
++	action: FavoriteListVersionAction;
++	/** `null` when the user that made the change no longer exists. */
++	createdById: string | null;
++	createdAt: string;
++}
+diff --git a/packages/@n8n/db/src/migrations/common/1797552000000-CreateFavoriteListTables.ts b/packages/@n8n/db/src/migrations/common/1797552000000-CreateFavoriteListTables.ts
+new file mode 100644
+index 0000000000..56190dcdd2
+--- /dev/null
++++ b/packages/@n8n/db/src/migrations/common/1797552000000-CreateFavoriteListTables.ts
+@@ -0,0 +1,91 @@
++import type { MigrationContext, ReversibleMigration } from '../migration-types';
++
++export class CreateFavoriteListTables1797552000000 implements ReversibleMigration {
++	async up({ schemaBuilder: { createTable, column } }: MigrationContext) {
++		await createTable('favorite_lists')
++			.withColumns(
++				column('id').int.primary.autoGenerate2,
++				column('name').varchar(128).notNull,
++				column('ownerId').uuid.notNull,
++				column('version').int.notNull.default(1).comment('Current version number. Increases by one per change.'),
++			)
++			.withTimestamps
++			.withForeignKey('ownerId', {
++				tableName: 'user',
++				columnName: 'id',
++				onDelete: 'CASCADE',
++			})
++			.withIndexOn('ownerId');
++
++		await createTable('favorite_list_items')
++			.withColumns(
++				column('listId').int.primary,
++				column('resourceType')
++					.varchar(64)
++					.primary.withEnumCheck(['workflow', 'project', 'dataTable', 'folder', 'agent'])
++					.comment('Favorite resource type. Matches the user favorites types.'),
++				column('resourceId').varchar(255).primary,
++			)
++			.withForeignKey('listId', {
++				tableName: 'favorite_lists',
++				columnName: 'id',
++				onDelete: 'CASCADE',
++			})
++			.withIndexOn(['resourceType', 'resourceId']);
++
++		await createTable('favorite_list_shares')
++			.withColumns(
++				column('listId').int.primary,
++				column('userId').uuid.primary,
++				column('role')
++					.varchar(32)
++					.notNull.withEnumCheck(['viewer', 'editor'])
++					.comment('Access that the user has to the list. The owner is not stored here.'),
++			)
++			.withForeignKey('listId', {
++				tableName: 'favorite_lists',
++				columnName: 'id',
++				onDelete: 'CASCADE',
++			})
++			.withForeignKey('userId', {
++				tableName: 'user',
++				columnName: 'id',
++				onDelete: 'CASCADE',
++			})
++			.withIndexOn('userId');
++
++		await createTable('favorite_list_versions')
++			.withColumns(
++				column('id').int.primary.autoGenerate2,
++				column('listId').int.notNull,
++				column('version').int.notNull,
++				column('name').varchar(128).notNull,
++				column('items').json.notNull.comment('Snapshot of the list items as a JSON array.'),
++				column('action')
++					.varchar(32)
++					.notNull.withEnumCheck(['created', 'updated', 'restored'])
++					.comment('Change that created this version.'),
++				column('createdById').uuid,
++			)
++			.withCreatedAt
++			.withForeignKey('listId', {
++				tableName: 'favorite_lists',
++				columnName: 'id',
++				onDelete: 'CASCADE',
++			})
++			.withForeignKey('createdById', {
++				tableName: 'user',
++				columnName: 'id',
++				onDelete: 'SET NULL',
++			})
++			.withUniqueConstraintOn(['listId', 'version'])
++			.withIndexOn('createdById');
++	}
++
++	async down({ schemaBuilder: { dropTable } }: MigrationContext) {
++		await dropTable('favorite_list_versions');
++		await dropTable('favorite_list_shares');
++		await dropTable('favorite_list_items');
++		await dropTable('favorite_lists');
++	}
++}
+diff --git a/packages/cli/src/modules/favorites/database/entities/favorite-list-item.entity.ts b/packages/cli/src/modules/favorites/database/entities/favorite-list-item.entity.ts
+new file mode 100644
+index 0000000000..7f70649da0
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/database/entities/favorite-list-item.entity.ts
+@@ -0,0 +1,20 @@
++import type { FavoriteResourceType } from '@n8n/api-types';
++import { Entity, Index, ManyToOne, PrimaryColumn } from '@n8n/typeorm';
++
++import { FavoriteList } from './favorite-list.entity';
++
++@Entity('favorite_list_items')
++@Index(['resourceType', 'resourceId'])
++export class FavoriteListItem {
++	@PrimaryColumn({ type: 'int' })
++	listId: number;
++
++	@ManyToOne(() => FavoriteList, { onDelete: 'CASCADE' })
++	list: FavoriteList;
++
++	@PrimaryColumn({ type: String })
++	resourceType: FavoriteResourceType;
++
++	@PrimaryColumn({ type: String, length: 255 })
++	resourceId: string;
++}
+diff --git a/packages/cli/src/modules/favorites/database/entities/favorite-list-share.entity.ts b/packages/cli/src/modules/favorites/database/entities/favorite-list-share.entity.ts
+new file mode 100644
+index 0000000000..f1af2b98f8
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/database/entities/favorite-list-share.entity.ts
+@@ -0,0 +1,24 @@
++import type { FavoriteListShareRole } from '@n8n/api-types';
++import { User } from '@n8n/db';
++import { Column, Entity, Index, ManyToOne, PrimaryColumn } from '@n8n/typeorm';
++
++import { FavoriteList } from './favorite-list.entity';
++
++@Entity('favorite_list_shares')
++@Index(['userId'])
++export class FavoriteListShare {
++	@PrimaryColumn({ type: 'int' })
++	listId: number;
++
++	@ManyToOne(() => FavoriteList, { onDelete: 'CASCADE' })
++	list: FavoriteList;
++
++	@PrimaryColumn({ type: String })
++	userId: string;
++
++	@ManyToOne(() => User, { onDelete: 'CASCADE' })
++	user: User;
++
++	@Column({ type: String })
++	role: FavoriteListShareRole;
++}
+diff --git a/packages/cli/src/modules/favorites/database/entities/favorite-list-version.entity.ts b/packages/cli/src/modules/favorites/database/entities/favorite-list-version.entity.ts
+new file mode 100644
+index 0000000000..a8463c2a46
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/database/entities/favorite-list-version.entity.ts
+@@ -0,0 +1,39 @@
++import type { FavoriteListItemRef, FavoriteListVersionAction } from '@n8n/api-types';
++import { JsonColumn, User, WithCreatedAt } from '@n8n/db';
++import { Column, Entity, Index, ManyToOne, PrimaryGeneratedColumn, Unique } from '@n8n/typeorm';
++
++import { FavoriteList } from './favorite-list.entity';
++
++/** An immutable snapshot of a list. Rows are never updated. */
++@Entity('favorite_list_versions')
++@Unique(['listId', 'version'])
++@Index(['createdById'])
++export class FavoriteListVersion extends WithCreatedAt {
++	@PrimaryGeneratedColumn()
++	id: number;
++
++	@ManyToOne(() => FavoriteList, { onDelete: 'CASCADE' })
++	list: FavoriteList;
++
++	@Column({ type: 'int' })
++	listId: number;
++
++	@Column({ type: 'int' })
++	version: number;
++
++	@Column({ type: String, length: 128 })
++	name: string;
++
++	@JsonColumn()
++	items: FavoriteListItemRef[];
++
++	@Column({ type: String })
++	action: FavoriteListVersionAction;
++
++	/** `null` after the user that made the change is deleted. */
++	@ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
++	createdBy: User | null;
++
++	@Column({ type: String, nullable: true })
++	createdById: string | null;
++}
+diff --git a/packages/cli/src/modules/favorites/database/entities/favorite-list.entity.ts b/packages/cli/src/modules/favorites/database/entities/favorite-list.entity.ts
+new file mode 100644
+index 0000000000..0adbc6471f
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/database/entities/favorite-list.entity.ts
+@@ -0,0 +1,22 @@
++import { User, WithTimestamps } from '@n8n/db';
++import { Column, Entity, Index, ManyToOne, PrimaryGeneratedColumn } from '@n8n/typeorm';
++
++@Entity('favorite_lists')
++@Index(['ownerId'])
++export class FavoriteList extends WithTimestamps {
++	@PrimaryGeneratedColumn()
++	id: number;
++
++	@Column({ type: String, length: 128 })
++	name: string;
++
++	@ManyToOne(() => User, { onDelete: 'CASCADE' })
++	owner: User;
++
++	@Column({ type: String })
++	ownerId: string;
++
++	/** Current version number. Increases by one for each change. */
++	@Column({ type: 'int', default: 1 })
++	version: number;
++}
+diff --git a/packages/cli/src/modules/favorites/database/repositories/favorite-list.repository.ts b/packages/cli/src/modules/favorites/database/repositories/favorite-list.repository.ts
+new file mode 100644
+index 0000000000..bfbb85db96
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/database/repositories/favorite-list.repository.ts
+@@ -0,0 +1,173 @@
++import type { FavoriteListItemRef, FavoriteListShareRole } from '@n8n/api-types';
++import { BaseRepository, type OperationContext, TransactionRunner } from '@n8n/db';
++import { Service } from '@n8n/di';
++import { DataSource } from '@n8n/typeorm';
++
++import { FavoriteList } from '../entities/favorite-list.entity';
++import { FavoriteListItem } from '../entities/favorite-list-item.entity';
++import { FavoriteListShare } from '../entities/favorite-list-share.entity';
++import { FavoriteListVersion } from '../entities/favorite-list-version.entity';
++
++class FavoriteListTable extends BaseRepository<FavoriteList> {
++	constructor(dataSource: DataSource, transactionRunner: TransactionRunner) {
++		super(FavoriteList, dataSource.manager, transactionRunner);
++	}
++}
++
++export type FavoriteListInsert = Pick<FavoriteList, 'name' | 'ownerId' | 'version'>;
++
++export type FavoriteListVersionInsert = Pick<
++	FavoriteListVersion,
++	'listId' | 'version' | 'name' | 'items' | 'action' | 'createdById'
++>;
++
++@Service()
++export class FavoriteListRepository {
++	private readonly table: FavoriteListTable;
++
++	constructor(dataSource: DataSource, transactionRunner: TransactionRunner) {
++		this.table = new FavoriteListTable(dataSource, transactionRunner);
++	}
++
++	async findById(listId: number, ctx: OperationContext): Promise<FavoriteList | null> {
++		return await this.table.managerFor(ctx).findOneBy(FavoriteList, { id: listId });
++	}
++
++	async findOwnedBy(ownerId: string, ctx: OperationContext): Promise<FavoriteList[]> {
++		return await this.table.managerFor(ctx).find(FavoriteList, { where: { ownerId } });
++	}
++
++	/** Lists that other users shared with `userId`, each with the role that the user has. */
++	async findSharedWith(
++		userId: string,
++		ctx: OperationContext,
++	): Promise<Array<{ list: FavoriteList; role: FavoriteListShareRole }>> {
++		const shares = await this.table
++			.managerFor(ctx)
++			.find(FavoriteListShare, { where: { userId }, relations: { list: true } });
++		return shares.map(({ list, role }) => ({ list, role }));
++	}
++
++	/** Number of stored items per list. A list with no items is absent from the map. */
++	async countItemsByList(listIds: number[], ctx: OperationContext): Promise<Map<number, number>> {
++		const counts = new Map<number, number>();
++		if (listIds.length === 0) return counts;
++
++		const rows = await this.table
++			.managerFor(ctx)
++			.createQueryBuilder(FavoriteListItem, 'item')
++			.select('item.listId', 'listId')
++			.addSelect('COUNT(*)', 'itemCount')
++			.where('item.listId IN (:...listIds)', { listIds })
++			.groupBy('item.listId')
++			.getRawMany<{ listId: number | string; itemCount: number | string }>();
++
++		for (const row of rows) {
++			counts.set(Number(row.listId), Number(row.itemCount));
++		}
++		return counts;
++	}
++
++	async insertList(row: FavoriteListInsert, ctx: OperationContext): Promise<FavoriteList> {
++		return await this.table.managerFor(ctx).save(FavoriteList, this.table.create(row));
++	}
++
++	async updateList(
++		listId: number,
++		changes: Partial<Pick<FavoriteList, 'name' | 'version'>>,
++		ctx: OperationContext,
++	): Promise<void> {
++		await this.table.managerFor(ctx).update(FavoriteList, { id: listId }, changes);
++	}
++
++	async deleteList(listId: number, ctx: OperationContext): Promise<void> {
++		await this.table.managerFor(ctx).delete(FavoriteList, { id: listId });
++	}
++
++	async findItems(listId: number, ctx: OperationContext): Promise<FavoriteListItemRef[]> {
++		const items = await this.table
++			.managerFor(ctx)
++			.find(FavoriteListItem, { where: { listId }, order: { resourceType: 'ASC', resourceId: 'ASC' } });
++		return items.map(({ resourceType, resourceId }) => ({ resourceType, resourceId }));
++	}
++
++	/** Replaces every item of the list. The caller runs this inside a transaction. */
++	async replaceItems(
++		listId: number,
++		items: FavoriteListItemRef[],
++		ctx: OperationContext,
++	): Promise<void> {
++		const manager = this.table.managerFor(ctx);
++		await manager.delete(FavoriteListItem, { listId });
++		if (items.length === 0) return;
++
++		await manager.insert(
++			FavoriteListItem,
++			items.map(({ resourceType, resourceId }) => ({ listId, resourceType, resourceId })),
++		);
++	}
++
++	/** IDs of the lists that hold the given resource. */
++	async findListIdsContainingResource(
++		{ resourceType, resourceId }: FavoriteListItemRef,
++		ctx: OperationContext,
++	): Promise<number[]> {
++		const items = await this.table
++			.managerFor(ctx)
++			.find(FavoriteListItem, { where: { resourceType, resourceId }, select: { listId: true } });
++		return items.map((item) => item.listId);
++	}
++
++	async findShare(
++		listId: number,
++		userId: string,
++		ctx: OperationContext,
++	): Promise<FavoriteListShare | null> {
++		return await this.table.managerFor(ctx).findOneBy(FavoriteListShare, { listId, userId });
++	}
++
++	async findShares(listId: number, ctx: OperationContext): Promise<FavoriteListShare[]> {
++		return await this.table.managerFor(ctx).find(FavoriteListShare, { where: { listId } });
++	}
++
++	/** Grants the role, or changes the role when the user already has a share. */
++	async upsertShare(
++		listId: number,
++		userId: string,
++		role: FavoriteListShareRole,
++		ctx: OperationContext,
++	): Promise<void> {
++		await this.table
++			.managerFor(ctx)
++			.upsert(FavoriteListShare, { listId, userId, role }, ['listId', 'userId']);
++	}
++
++	/** Returns `true` when a share was removed. */
++	async deleteShare(listId: number, userId: string, ctx: OperationContext): Promise<boolean> {
++		const result = await this.table.managerFor(ctx).delete(FavoriteListShare, { listId, userId });
++		return (result.affected ?? 0) > 0;
++	}
++
++	async deleteAllShares(listId: number, ctx: OperationContext): Promise<void> {
++		await this.table.managerFor(ctx).delete(FavoriteListShare, { listId });
++	}
++
++	async insertVersion(row: FavoriteListVersionInsert, ctx: OperationContext): Promise<void> {
++		await this.table.managerFor(ctx).save(FavoriteListVersion, this.table.create(row));
++	}
++
++	/** Versions of the list, newest first. */
++	async findVersions(listId: number, ctx: OperationContext): Promise<FavoriteListVersion[]> {
++		return await this.table
++			.managerFor(ctx)
++			.find(FavoriteListVersion, { where: { listId }, order: { version: 'DESC' } });
++	}
++
++	async findVersion(
++		listId: number,
++		version: number,
++		ctx: OperationContext,
++	): Promise<FavoriteListVersion | null> {
++		return await this.table.managerFor(ctx).findOneBy(FavoriteListVersion, { listId, version });
++	}
++}
+diff --git a/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts b/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
+index 7d64f96f1b..27389da080 100644
+--- a/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
++++ b/packages/cli/src/modules/favorites/database/repositories/user-favorite.repository.ts
+@@ -17,6 +17,14 @@ export class UserFavoriteRepository extends Repository<UserFavorite> {
+ 		});
+ 	}
+ 
++	async isFavorite(
++		userId: string,
++		resourceId: string,
++		resourceType: FavoriteResourceType,
++	): Promise<boolean> {
++		return await this.existsBy({ userId, resourceId, resourceType });
++	}
++
+ 	async deleteByResourceId(resourceId: string, resourceType: FavoriteResourceType): Promise<void> {
+ 		await this.delete({ resourceId, resourceType });
+ 	}
+diff --git a/packages/cli/src/modules/favorites/dto/favorite-list-name.dto.ts b/packages/cli/src/modules/favorites/dto/favorite-list-name.dto.ts
+new file mode 100644
+index 0000000000..4ba6348a1a
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/favorite-list-name.dto.ts
+@@ -0,0 +1,7 @@
++import { FAVORITE_LIST_NAME_MAX_LENGTH, Z } from '@n8n/api-types';
++import { z } from 'zod';
++
++/** Body for creating or renaming a favorite list. */
++export class FavoriteListNameDto extends Z.class({
++	name: z.string().trim().min(1).max(FAVORITE_LIST_NAME_MAX_LENGTH),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/dto/share-favorite-list.dto.ts b/packages/cli/src/modules/favorites/dto/share-favorite-list.dto.ts
+new file mode 100644
+index 0000000000..0aa7e34c66
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/dto/share-favorite-list.dto.ts
+@@ -0,0 +1,8 @@
++import { FAVORITE_LIST_SHARE_ROLES, Z } from '@n8n/api-types';
++import { z } from 'zod';
++
++/** Body for sharing a favorite list with another user. */
++export class ShareFavoriteListDto extends Z.class({
++	userId: z.string().min(1),
++	role: z.enum(FAVORITE_LIST_SHARE_ROLES),
++}) {}
+diff --git a/packages/cli/src/modules/favorites/favorite-list.service.ts b/packages/cli/src/modules/favorites/favorite-list.service.ts
+new file mode 100644
+index 0000000000..ff3fc424b3
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/favorite-list.service.ts
+@@ -0,0 +1,364 @@
++import type {
++	FavoriteListAccess,
++	FavoriteListDetail,
++	FavoriteListItemRef,
++	FavoriteListShare,
++	FavoriteListShareRole,
++	FavoriteListSummary,
++	FavoriteListVersion,
++	FavoriteListVersionAction,
++} from '@n8n/api-types';
++import { type OperationContext, TransactionRunner, type User, UserRepository } from '@n8n/db';
++import { Service } from '@n8n/di';
++import { BadRequestError, ForbiddenError, NotFoundError } from '@n8n/errors';
++
++import type { FavoriteList } from './database/entities/favorite-list.entity';
++import type { FavoriteListVersion as FavoriteListVersionEntity } from './database/entities/favorite-list-version.entity';
++import { FavoriteListRepository } from './database/repositories/favorite-list.repository';
++import { UserFavoriteRepository } from './database/repositories/user-favorite.repository';
++import { FavoritesService } from './favorites.service';
++
++const ACCESS_RANK: Record<FavoriteListAccess, number> = { viewer: 1, editor: 2, owner: 3 };
++
++/** The content that a version stores: the name and the items. */
++type ListContent = { name: string; items: FavoriteListItemRef[] };
++
++const NO_TRANSACTION: OperationContext = {};
++
++const isSameItem = (a: FavoriteListItemRef, b: FavoriteListItemRef) =>
++	a.resourceType === b.resourceType && a.resourceId === b.resourceId;
++
++/** Sorts items in a fixed order, so equal contents compare equal. */
++const sortItems = (items: FavoriteListItemRef[]) =>
++	[...items].sort(
++		(a, b) => a.resourceType.localeCompare(b.resourceType) || a.resourceId.localeCompare(b.resourceId),
++	);
++
++@Service()
++export class FavoriteListService {
++	private readonly MAX_ITEMS = 200;
++
++	constructor(
++		private readonly lists: FavoriteListRepository,
++		private readonly userFavoriteRepository: UserFavoriteRepository,
++		private readonly userRepository: UserRepository,
++		private readonly favoritesService: FavoritesService,
++		private readonly transactionRunner: TransactionRunner,
++	) {}
++
++	/** Lists the user owns or that other users shared with the user. */
++	async getLists(user: User): Promise<FavoriteListSummary[]> {
++		const owned = await this.lists.findOwnedBy(user.id, NO_TRANSACTION);
++		const shared = await this.lists.findSharedWith(user.id, NO_TRANSACTION);
++
++		const entries: Array<{ list: FavoriteList; access: FavoriteListAccess }> = [
++			...owned.map((list) => ({ list, access: 'owner' as const })),
++			...shared.map(({ list, role }) => ({ list, access: role })),
++		];
++		const counts = await this.lists.countItemsByList(
++			entries.map(({ list }) => list.id),
++			NO_TRANSACTION,
++		);
++
++		return entries
++			.sort((a, b) => b.list.updatedAt.getTime() - a.list.updatedAt.getTime())
++			.map(({ list, access }) => this.toSummary(list, access, counts.get(list.id) ?? 0));
++	}
++
++	/** Returns a list with the items that `user` can access. Shares are visible to the owner only. */
++	async getList(user: User, listId: number): Promise<FavoriteListDetail> {
++		const { list, access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		const items = await this.lists.findItems(listId, NO_TRANSACTION);
++		const visibleItems = await this.favoritesService.enrichFavorites(user, items);
++		const shares = access === 'owner' ? await this.lists.findShares(listId, NO_TRANSACTION) : [];
++
++		return {
++			...this.toSummary(list, access, items.length),
++			items: visibleItems.map(({ resourceType, resourceId, resourceName, resourceProjectId }) => ({
++				resourceType,
++				resourceId,
++				resourceName,
++				resourceProjectId,
++			})),
++			shares: shares.map(({ userId, role }) => ({ userId, role })),
++		};
++	}
++
++	async createList(user: User, name: string): Promise<FavoriteListSummary> {
++		return await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++			const list = await this.lists.insertList({ name, ownerId: user.id, version: 1 }, ctx);
++			await this.lists.insertVersion(
++				{ listId: list.id, version: 1, name, items: [], action: 'created', createdById: user.id },
++				ctx,
++			);
++			return this.toSummary(list, 'owner', 0);
++		});
++	}
++
++	async renameList(user: User, listId: number, name: string): Promise<FavoriteListSummary> {
++		return await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++			const { list, access } = await this.resolveAccess(user.id, listId, ctx);
++			this.assertAccess(access, 'editor');
++
++			const current = await this.readContent(list, ctx);
++			if (current.name === name) return this.toSummary(list, access, current.items.length);
++
++			const saved = await this.commit(list, { name, items: current.items }, 'updated', user.id, ctx);
++			return this.toSummary(saved, access, current.items.length);
++		});
++	}
++
++	async deleteList(user: User, listId: number): Promise<void> {
++		const { access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		this.assertAccess(access, 'owner');
++		await this.lists.deleteList(listId, NO_TRANSACTION);
++	}
++
++	async addItem(
++		user: User,
++		listId: number,
++		item: FavoriteListItemRef,
++	): Promise<FavoriteListSummary> {
++		return await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++			const { list, access } = await this.resolveAccess(user.id, listId, ctx);
++			this.assertAccess(access, 'editor');
++
++			const isFavorite = await this.userFavoriteRepository.isFavorite(
++				user.id,
++				item.resourceId,
++				item.resourceType,
++			);
++			if (!isFavorite) {
++				throw new BadRequestError('Only your favorites can be added to a list');
++			}
++
++			const current = await this.readContent(list, ctx);
++			if (current.items.some((existing) => isSameItem(existing, item))) {
++				return this.toSummary(list, access, current.items.length);
++			}
++			if (current.items.length >= this.MAX_ITEMS) {
++				throw new BadRequestError(`A list can contain at most ${this.MAX_ITEMS} items`);
++			}
++
++			const saved = await this.commit(
++				list,
++				{ name: current.name, items: [...current.items, item] },
++				'updated',
++				user.id,
++				ctx,
++			);
++			return this.toSummary(saved, access, current.items.length + 1);
++		});
++	}
++
++	async removeItem(
++		user: User,
++		listId: number,
++		item: FavoriteListItemRef,
++	): Promise<FavoriteListSummary> {
++		return await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++			const { list, access } = await this.resolveAccess(user.id, listId, ctx);
++			this.assertAccess(access, 'editor');
++
++			const current = await this.readContent(list, ctx);
++			if (!current.items.some((existing) => isSameItem(existing, item))) {
++				throw new NotFoundError('Item not found in this list');
++			}
++
++			const items = current.items.filter((existing) => !isSameItem(existing, item));
++			const saved = await this.commit(list, { name: current.name, items }, 'updated', user.id, ctx);
++			return this.toSummary(saved, access, items.length);
++		});
++	}
++
++	/** Grants a role to another user, or changes the role of a user who already has a share. */
++	async shareList(
++		user: User,
++		listId: number,
++		userId: string,
++		role: FavoriteListShareRole,
++	): Promise<FavoriteListShare> {
++		const { access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		this.assertAccess(access, 'owner');
++
++		if (userId === user.id) {
++			throw new BadRequestError('A list cannot be shared with its owner');
++		}
++		if (!(await this.userRepository.existsBy({ id: userId }))) {
++			throw new NotFoundError(`User with id "${userId}" not found`);
++		}
++
++		await this.lists.upsertShare(listId, userId, role, NO_TRANSACTION);
++		return { userId, role };
++	}
++
++	/** Stops sharing the list with one user. */
++	async unshareUser(user: User, listId: number, userId: string): Promise<void> {
++		const { access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		this.assertAccess(access, 'owner');
++
++		const removed = await this.lists.deleteShare(listId, userId, NO_TRANSACTION);
++		if (!removed) {
++			throw new NotFoundError('Share not found');
++		}
++	}
++
++	/** Stops sharing the list with every user. */
++	async unshareAll(user: User, listId: number): Promise<void> {
++		const { access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		this.assertAccess(access, 'owner');
++		await this.lists.deleteAllShares(listId, NO_TRANSACTION);
++	}
++
++	/** Version history, newest first. Editors and the owner can read it. */
++	async getVersions(user: User, listId: number): Promise<FavoriteListVersion[]> {
++		const { access } = await this.resolveAccess(user.id, listId, NO_TRANSACTION);
++		this.assertAccess(access, 'editor');
++
++		const versions = await this.lists.findVersions(listId, NO_TRANSACTION);
++		return versions.map((version) => this.toVersion(version));
++	}
++
++	/**
++	 * Restores the content of an earlier version as a new version. Items whose
++	 * resource no longer exists are left out.
++	 */
++	async restoreVersion(user: User, listId: number, version: number): Promise<FavoriteListSummary> {
++		return await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++			const { list, access } = await this.resolveAccess(user.id, listId, ctx);
++			this.assertAccess(access, 'editor');
++
++			const snapshot = await this.lists.findVersion(listId, version, ctx);
++			if (!snapshot) {
++				throw new NotFoundError(`Version ${version} not found`);
++			}
++
++			const existence = await Promise.all(
++				snapshot.items.map(
++					async (item) =>
++						await this.favoritesService.resourceExists(item.resourceId, item.resourceType),
++				),
++			);
++			const items = snapshot.items.filter((_, index) => existence[index]);
++
++			const current = await this.readContent(list, ctx);
++			const next = sortItems(items);
++			const isUnchanged =
++				current.name === snapshot.name &&
++				JSON.stringify(sortItems(current.items)) === JSON.stringify(next);
++			if (isUnchanged) return this.toSummary(list, access, current.items.length);
++
++			const saved = await this.commit(
++				list,
++				{ name: snapshot.name, items: next },
++				'restored',
++				user.id,
++				ctx,
++			);
++			return this.toSummary(saved, access, next.length);
++		});
++	}
++
++	/**
++	 * Removes a deleted resource from every list that holds it. Each affected
++	 * list gets a new version without an author.
++	 */
++	async removeResourceFromAllLists(item: FavoriteListItemRef): Promise<void> {
++		const listIds = await this.lists.findListIdsContainingResource(item, NO_TRANSACTION);
++
++		for (const listId of listIds) {
++			await this.transactionRunner.run(NO_TRANSACTION, async (ctx) => {
++				const list = await this.lists.findById(listId, ctx);
++				if (!list) return;
++
++				const current = await this.readContent(list, ctx);
++				const items = current.items.filter((existing) => !isSameItem(existing, item));
++				await this.commit(list, { name: current.name, items }, 'updated', null, ctx);
++			});
++		}
++	}
++
++	/**
++	 * Stores new content and records a version. The caller must hold a
++	 * transaction. Returns the list with its new version number.
++	 */
++	private async commit(
++		list: FavoriteList,
++		content: ListContent,
++		action: Exclude<FavoriteListVersionAction, 'created'>,
++		actorId: string | null,
++		ctx: OperationContext,
++	): Promise<FavoriteList> {
++		const version = list.version + 1;
++		const items = sortItems(content.items);
++
++		await this.lists.updateList(list.id, { name: content.name, version }, ctx);
++		await this.lists.replaceItems(list.id, items, ctx);
++		await this.lists.insertVersion(
++			{ listId: list.id, version, name: content.name, items, action, createdById: actorId },
++			ctx,
++		);
++
++		return { ...list, name: content.name, version };
++	}
++
++	private async readContent(list: FavoriteList, ctx: OperationContext): Promise<ListContent> {
++		return { name: list.name, items: await this.lists.findItems(list.id, ctx) };
++	}
++
++	/** Finds the list and the caller's access to it. A list the caller cannot see is reported as missing. */
++	private async resolveAccess(
++		userId: string,
++		listId: number,
++		ctx: OperationContext,
++	): Promise<{ list: FavoriteList; access: FavoriteListAccess }> {
++		const list = await this.lists.findById(listId, ctx);
++		if (!list) {
++			throw new NotFoundError(`Favorite list ${listId} not found`);
++		}
++		if (list.ownerId === userId) {
++			return { list, access: 'owner' };
++		}
++
++		const share = await this.lists.findShare(listId, userId, ctx);
++		if (!share) {
++			throw new NotFoundError(`Favorite list ${listId} not found`);
++		}
++		return { list, access: share.role };
++	}
++
++	private assertAccess(access: FavoriteListAccess, required: 'editor' | 'owner'): void {
++		if (ACCESS_RANK[access] < ACCESS_RANK[required]) {
++			throw new ForbiddenError(`This action requires the ${required} role on the list`);
++		}
++	}
++
++	private toSummary(
++		list: FavoriteList,
++		access: FavoriteListAccess,
++		itemCount: number,
++	): FavoriteListSummary {
++		return {
++			id: list.id,
++			name: list.name,
++			ownerId: list.ownerId,
++			access,
++			version: list.version,
++			itemCount,
++			createdAt: list.createdAt.toISOString(),
++			updatedAt: list.updatedAt.toISOString(),
++		};
++	}
++
++	private toVersion(version: FavoriteListVersionEntity): FavoriteListVersion {
++		return {
++			id: version.id,
++			version: version.version,
++			name: version.name,
++			items: version.items,
++			action: version.action,
++			createdById: version.createdById,
++			createdAt: version.createdAt.toISOString(),
++		};
++	}
++}
+diff --git a/packages/cli/src/modules/favorites/favorite-lists.controller.ts b/packages/cli/src/modules/favorites/favorite-lists.controller.ts
+new file mode 100644
+index 0000000000..d0468f1f6f
+--- /dev/null
++++ b/packages/cli/src/modules/favorites/favorite-lists.controller.ts
+@@ -0,0 +1,143 @@
++import type { FavoriteResourceType } from '@n8n/api-types';
++import { FAVORITE_RESOURCE_TYPES } from '@n8n/api-types';
++import type { AuthenticatedRequest } from '@n8n/db';
++import { Body, Delete, Get, Param, Patch, Post, RestController } from '@n8n/decorators';
++import { BadRequestError } from '@n8n/errors';
++
++import { AddFavoriteDto } from './dto/add-favorite.dto';
++import { FavoriteListNameDto } from './dto/favorite-list-name.dto';
++import { ShareFavoriteListDto } from './dto/share-favorite-list.dto';
++import { FavoriteListService } from './favorite-list.service';
++
++function parseId(value: string, label: string): number {
++	if (!/^\d+$/.test(value)) {
++		throw new BadRequestError(`Invalid ${label}: ${value}`);
++	}
++	return Number(value);
++}
++
++function isFavoriteResourceType(value: string): value is FavoriteResourceType {
++	return FAVORITE_RESOURCE_TYPES.some((type) => type === value);
++}
++
++// Access is checked per list in the service: the owner, or a user with a share.
++@RestController('/favorite-lists')
++export class FavoriteListsController {
++	constructor(private readonly favoriteListService: FavoriteListService) {}
++
++	@Get('/')
++	async getLists(req: AuthenticatedRequest) {
++		return await this.favoriteListService.getLists(req.user);
++	}
++
++	@Post('/')
++	async createList(req: AuthenticatedRequest, _res: unknown, @Body body: FavoriteListNameDto) {
++		return await this.favoriteListService.createList(req.user, body.name);
++	}
++
++	@Get('/:listId')
++	async getList(req: AuthenticatedRequest, _res: unknown, @Param('listId') listId: string) {
++		return await this.favoriteListService.getList(req.user, parseId(listId, 'list id'));
++	}
++
++	@Patch('/:listId')
++	async renameList(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Body body: FavoriteListNameDto,
++	) {
++		return await this.favoriteListService.renameList(
++			req.user,
++			parseId(listId, 'list id'),
++			body.name,
++		);
++	}
++
++	@Delete('/:listId')
++	async deleteList(req: AuthenticatedRequest, _res: unknown, @Param('listId') listId: string) {
++		await this.favoriteListService.deleteList(req.user, parseId(listId, 'list id'));
++		return true;
++	}
++
++	@Post('/:listId/items')
++	async addItem(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Body body: AddFavoriteDto,
++	) {
++		return await this.favoriteListService.addItem(req.user, parseId(listId, 'list id'), {
++			resourceId: body.resourceId,
++			resourceType: body.resourceType,
++		});
++	}
++
++	@Delete('/:listId/items/:resourceType/:resourceId')
++	async removeItem(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Param('resourceType') resourceType: string,
++		@Param('resourceId') resourceId: string,
++	) {
++		if (!isFavoriteResourceType(resourceType)) {
++			throw new BadRequestError(`Invalid resourceType: ${resourceType}`);
++		}
++		return await this.favoriteListService.removeItem(req.user, parseId(listId, 'list id'), {
++			resourceId,
++			resourceType,
++		});
++	}
++
++	@Post('/:listId/shares')
++	async shareList(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Body body: ShareFavoriteListDto,
++	) {
++		return await this.favoriteListService.shareList(
++			req.user,
++			parseId(listId, 'list id'),
++			body.userId,
++			body.role,
++		);
++	}
++
++	@Delete('/:listId/shares')
++	async unshareAll(req: AuthenticatedRequest, _res: unknown, @Param('listId') listId: string) {
++		await this.favoriteListService.unshareAll(req.user, parseId(listId, 'list id'));
++		return true;
++	}
++
++	@Delete('/:listId/shares/:userId')
++	async unshareUser(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Param('userId') userId: string,
++	) {
++		await this.favoriteListService.unshareUser(req.user, parseId(listId, 'list id'), userId);
++		return true;
++	}
++
++	@Get('/:listId/versions')
++	async getVersions(req: AuthenticatedRequest, _res: unknown, @Param('listId') listId: string) {
++		return await this.favoriteListService.getVersions(req.user, parseId(listId, 'list id'));
++	}
++
++	@Post('/:listId/versions/:version/restore')
++	async restoreVersion(
++		req: AuthenticatedRequest,
++		_res: unknown,
++		@Param('listId') listId: string,
++		@Param('version') version: string,
++	) {
++		return await this.favoriteListService.restoreVersion(
++			req.user,
++			parseId(listId, 'list id'),
++			parseId(version, 'version'),
++		);
++	}
++}
+diff --git a/packages/cli/src/modules/favorites/favorites.module.ts b/packages/cli/src/modules/favorites/favorites.module.ts
+index 9bd1522e3e..f454b3b8d3 100644
+--- a/packages/cli/src/modules/favorites/favorites.module.ts
++++ b/packages/cli/src/modules/favorites/favorites.module.ts
+@@ -6,6 +6,7 @@ import { Container } from '@n8n/di';
+ export class FavoritesModule implements ModuleInterface {
+ 	async init() {
+ 		await import('./favorites.controller.js');
++		await import('./favorite-lists.controller.js');
+ 
+ 		const { FavoritesEventRelay } = await import('./favorites.event-relay.js');
+ 		Container.get(FavoritesEventRelay).init();
+@@ -13,6 +14,12 @@ export class FavoritesModule implements ModuleInterface {
+ 
+ 	async entities() {
+ 		const { UserFavorite } = await import('./database/entities/user-favorite.entity.js');
+-		return [UserFavorite] as never;
++		const { FavoriteList } = await import('./database/entities/favorite-list.entity.js');
++		const { FavoriteListItem } = await import('./database/entities/favorite-list-item.entity.js');
++		const { FavoriteListShare } = await import('./database/entities/favorite-list-share.entity.js');
++		const { FavoriteListVersion } = await import(
++			'./database/entities/favorite-list-version.entity.js'
++		);
++		return [UserFavorite, FavoriteList, FavoriteListItem, FavoriteListShare, FavoriteListVersion];
+ 	}
+ }
+diff --git a/packages/cli/src/modules/favorites/favorites.service.ts b/packages/cli/src/modules/favorites/favorites.service.ts
+index b5d3e0107d..239f57463c 100644
+--- a/packages/cli/src/modules/favorites/favorites.service.ts
++++ b/packages/cli/src/modules/favorites/favorites.service.ts
+@@ -52,6 +52,14 @@ export class FavoritesService {
+ 
+ 	async getEnrichedFavorites(user: User) {
+ 		const favorites = await this.userFavoriteRepository.findByUser(user.id);
++		return await this.enrichFavorites(user, favorites);
++	}
++
++	/**
++	 * Resolves names and projects for the given resources as seen by `user`.
++	 * Resources the user cannot access, or that no longer exist, are dropped.
++	 */
++	async enrichFavorites<F extends Favorite>(user: User, favorites: F[]) {
+ 		if (favorites.length === 0) return [];
+ 
+ 		const ids = {
+@@ -211,27 +219,26 @@ export class FavoritesService {
+ 		return await this.userFavoriteRepository.save(favorite);
+ 	}
+ 
+-	private async assertResourceExists(
+-		resourceId: string,
+-		resourceType: FavoriteResourceType,
+-	): Promise<void> {
+-		let exists: boolean;
+-
++	/** Checks that a resource exists, regardless of who can access it. */
++	async resourceExists(resourceId: string, resourceType: FavoriteResourceType): Promise<boolean> {
+ 		switch (resourceType) {
+ 			case 'workflow':
+-				exists = await this.workflowRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.workflowRepository.existsBy({ id: resourceId });
+ 			case 'project':
+-				exists = await this.projectRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.projectRepository.existsBy({ id: resourceId });
+ 			case 'folder':
+-				exists = await this.folderRepository.existsBy({ id: resourceId });
+-				break;
++				return await this.folderRepository.existsBy({ id: resourceId });
+ 			case 'dataTable':
+ 			case 'agent':
+-				exists = (await this.resourceResolvers.get(resourceType)?.exists(resourceId)) ?? false;
+-				break;
++				return (await this.resourceResolvers.get(resourceType)?.exists(resourceId)) ?? false;
+ 		}
++	}
++
++	private async assertResourceExists(
++		resourceId: string,
++		resourceType: FavoriteResourceType,
++	): Promise<void> {
++		const exists = await this.resourceExists(resourceId, resourceType);
+ 
+ 		if (!exists) {
+ 			throw new NotFoundError(`${resourceType} with id "${resourceId}" not found`);

@@ -1,14 +1,16 @@
 # n8n-feedback
 
-Plan 8, [plan-8.md](../plan-8.md) (draft, not registered, no run done).
+Plan 8, [plan-8.md](../plan-8.md) (final, not registered, pilots only).
 Rules in prose or only in lint, and what makes the agent run the lint. Each rule lives in one place only.
 
 The project, tasks, conventions, checkers and verify steps are those of [n8n-conventions](../n8n-conventions/README.md), used from that folder and not copied.
 
 - `prose`: n8n as its maintainers ship it (Plan 7).
 - `rules_nohook`: the rule blocks removed, no pointers, no hook; the rules are in n8n's own lint, with the violations n8n already has suppressed ([arms/rules-in-lint.mjs](arms/rules-in-lint.mjs)). The agent lints when it chooses.
+- `rules_pointers`: `rules_nohook` plus a section at the end of AGENTS.md that names the six ESLint rules, no rule text, no hook ([arms/rules_pointers.sh](arms/rules_pointers.sh)).
 - `rules_hook`: `rules_nohook` plus the lint loop of Plan 7 ([arms/rules_hook.sh](arms/rules_hook.sh)).
-- `prose_nolintdoc` and `rules_nohook_nolintdoc`: `prose` and `rules_nohook` without the AGENTS.md bullet that tells the agent to lint ([arms/lint-doc.sh](arms/lint-doc.sh)); in every other arm the bullet begins "When you have finished your changes" instead of "Before committing".
+
+In every arm, n8n's AGENTS.md bullet that tells the agent to lint begins "When you have finished your changes" instead of "Before committing" ([arms/lint-doc.sh](arms/lint-doc.sh)).
 
 Every arm has n8n installed and built in its copy ([arms/install.sh](arms/install.sh), [arms/lint-build.sh](arms/lint-build.sh)), and no prompt tells the agent what not to run.
 The agent may run n8n's lint, typecheck, build, test and format scripts and read-only commands (`allowedTools` in the study), all in Claude Code's sandbox (`sandbox`).
@@ -33,7 +35,7 @@ node bench/bench.mjs run     studies/n8n-feedback/study.pilot.json   # 40 runs, 
 node bench/plan8.mjs --study studies/n8n-feedback/study.pilot.json --out studies/n8n-feedback/results-pilot/analysis.md
 ```
 
-After the registration, the same commands with `study.json` (480 runs, into `results/`).
+After the registration, the same commands with `study.json` (384 runs, into `results/`).
 
 - `prepare` installs n8n in each of the five copies (about 3 GB each, from one pnpm store) and, for `rules_nohook`, records the old violations; it takes a few minutes per copy.
 - The reset before each run keeps `node_modules` and `.turbo`, and rebuilds n8n's lint configs from turbo's cache ([arms/lint-build.sh](arms/lint-build.sh)).

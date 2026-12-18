@@ -1,0 +1,110 @@
+diff --git a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+index 4e991f8c34..49988fecc0 100644
+--- a/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
++++ b/packages/nodes-base/nodes/Bitwarden/Bitwarden.node.ts
+@@ -30,6 +30,31 @@ import {
+ 	loadResource,
+ } from './GenericFunctions';
+ 
++interface BitwardenMember {
++	id: string;
++	email: string;
++	status: number;
++}
++
++function isBitwardenMember(value: unknown): value is BitwardenMember {
++	return (
++		typeof value === 'object' &&
++		value !== null &&
++		'id' in value &&
++		typeof value.id === 'string' &&
++		'email' in value &&
++		typeof value.email === 'string' &&
++		'status' in value &&
++		typeof value.status === 'number'
++	);
++}
++
++function getMembersFromResponse(response: unknown): BitwardenMember[] {
++	if (typeof response !== 'object' || response === null || !('data' in response)) return [];
++	const { data } = response;
++	return Array.isArray(data) ? data.filter(isBitwardenMember) : [];
++}
++
+ export class Bitwarden implements INodeType {
+ 	description: INodeTypeDescription = {
+ 		displayName: 'Bitwarden',
+@@ -495,6 +520,56 @@ export class Bitwarden implements INodeType {
+ 						{ itemData: { item: i } },
+ 					);
+ 					returnData.push(...executionData);
++				} else if (operation === 'resendPendingInvitations') {
++					// ----------------------------------
++					//  member: resendPendingInvitations
++					// ----------------------------------
++
++					// This operation acts on the whole organization, so run it once.
++					if (i > 0) continue;
++
++					const membersResponse: unknown = await bitwardenApiRequest.call(
++						this,
++						'GET',
++						'/public/members',
++						{},
++						{},
++					);
++					const members = getMembersFromResponse(membersResponse);
++
++					// Status 0 means the member is invited but has not accepted yet.
++					const pendingMembers = members.filter((member) => member.status === 0);
++
++					if (!pendingMembers.length) {
++						throw new NodeOperationError(
++							this.getNode(),
++							'The organization has no members with a pending invitation',
++							{ itemIndex: i },
++						);
++					}
++
++					const results: IDataObject[] = [];
++
++					for (const member of pendingMembers) {
++						try {
++							await bitwardenApiRequest.call(
++								this,
++								'POST',
++								`/public/members/${member.id}/reinvite`,
++								{},
++								{},
++							);
++							results.push({ email: member.email, success: true });
++						} catch (error) {
++							results.push({ email: member.email, success: false });
++						}
++					}
++
++					const executionData = this.helpers.constructExecutionMetaData(
++						this.helpers.returnJsonArray(results),
++						{ itemData: { item: i } },
++					);
++					returnData.push(...executionData);
+ 				} else if (operation === 'update') {
+ 					// ----------------------------------
+ 					//       member: update
+diff --git a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+index 923140e6b5..fbe204318a 100644
+--- a/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
++++ b/packages/nodes-base/nodes/Bitwarden/descriptions/MemberDescription.ts
+@@ -33,6 +33,12 @@ export const memberOperations: INodeProperties[] = [
+ 				value: 'getAll',
+ 				action: 'Get many members',
+ 			},
++			{
++				name: 'Resend Pending Invitations',
++				value: 'resendPendingInvitations',
++				action: 'Resend invitations to all pending members',
++				description: 'Resend the invitation to every member who has not yet accepted',
++			},
+ 			{
+ 				name: 'Update',
+ 				value: 'update',

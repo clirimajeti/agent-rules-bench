@@ -42,14 +42,14 @@ test('a sheet of another rater or with a wrong answer is refused', () => {
 
 const runs = ARMS.flatMap((arm) => Array.from({ length: 20 }, (_, i) => ({ id: `${arm}-sonnet-T${(i % 4) + 1}-${i}`, arm, model: 'sonnet', task: `T${(i % 4) + 1}`, ok: true })));
 
-test('the draw: 12 runs per arm, 60 codes, the same every time, and it refuses too few runs', () => {
+test('the draw: 15 runs per arm, 60 codes, the same every time, and it refuses too few runs', () => {
   const d = draw(runs);
   assert.equal(d.length, 60);
   assert.deepEqual(d.map((x) => x.code), Array.from({ length: 60 }, (_, i) => `D${String(i + 1).padStart(2, '0')}`));
-  for (const arm of LABEL_ARMS) assert.equal(d.filter((x) => x.run.arm === arm).length, 12);
+  for (const arm of LABEL_ARMS) assert.equal(d.filter((x) => x.run.arm === arm).length, 15);
   assert.equal(new Set(d.map((x) => x.run.id)).size, 60);
   assert.deepEqual(draw(runs).map((x) => x.run.id), d.map((x) => x.run.id));
-  assert.throws(() => draw(runs.slice(9)), /prose: only 11 finished runs/);
+  assert.throws(() => draw(runs.slice(11)), /prose: only 9 finished runs/);
 });
 
 test('practice: one Plan 7 diff per task, only for tasks whose prompt Plan 8 kept', () => {

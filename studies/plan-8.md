@@ -1,7 +1,7 @@
 # Analysis plan 8: rules in prose or in lint, and what makes the agent lint
 
-Status: DRAFT for the author's review (2026-12-16).
-Not registered, no run done.
+Status: final, for registration on OSF (2026-12-18).
+Not registered; pilots only, no real run done.
 It becomes binding when it is registered on OSF, before the first real run.
 
 ## Question
@@ -13,9 +13,11 @@ It does not show whether moving the rules from prose into lint helps by itself, 
 This plan keeps the two apart, and in every arm each of the six rules lives in one place only: in the instruction files, or in lint.
 
 - Where the rules are: in prose, or only in n8n's own lint.
-- What makes the agent lint: nothing, a bullet in AGENTS.md, or a hook after each edit.
+- What makes the agent use the lint rules: a bullet in AGENTS.md, a list of the rule names in AGENTS.md, or a hook after each edit.
 
-Plan 7 tested the pointers, so no arm has them.
+Plan 7 tested its pointers only together with the hook.
+Its pointers were short versions of two rules, so they put those rules in two places.
+This plan uses a pointer that names the six lint rules and says nothing more, without a hook.
 
 Two reviewers of the workshop version asked for prose with and without lint feedback, and for prose with a review against lint feedback.
 Those arms put a rule in two places, prose and lint, and the author decided after the pilots that this plan does not test them (see Decisions).
@@ -47,9 +49,8 @@ T2 results are not comparable with Plan 7.
 |---|---|---|---|---|
 | `prose` | yes, as n8n ships them | no | yes | no |
 | `rules_nohook` | no: the six blocks removed, no pointer | yes, in n8n's lint | yes | no |
+| `rules_pointers` | no: as `rules_nohook`, plus the names of the six lint rules | yes, in n8n's lint | yes | no |
 | `rules_hook` | no: as `rules_nohook` | yes, in n8n's lint and in the loop | yes | the lint loop of Plan 7 |
-| `prose_nolintdoc` | yes | no | no | no |
-| `rules_nohook_nolintdoc` | no: as `rules_nohook` | yes, in n8n's lint | no | no |
 
 `prose` is the arm of Plan 7 except for the bullet, and runs again, so that all arms run in the same period with the same versions.
 Runs of Plan 7 are not pooled into the tests.
@@ -57,13 +58,30 @@ Runs of Plan 7 are not pooled into the tests.
 `rules_hook` is `rules_nohook` plus the lint loop of Plan 7 (codemyrules 0.8.0), which lints the agent's edits after each edit with the same six rules (`n8n-feedback/arms/rules_hook.sh`).
 Its instruction files are those of `rules_nohook`, so H21 changes only the hook.
 
+`rules_pointers` is `rules_nohook` plus this section at the end of the root AGENTS.md, as a team lists its lint rules (`n8n-feedback/arms/rules_pointers.sh`):
+
+```md
+## Lint rules
+
+ESLint checks these project rules:
+
+- `n8n-conventions/repositories-compose`
+- `n8n-conventions/no-manager-in-business-logic`
+- `n8n-conventions/no-as-cast`
+- `n8n-conventions/shared-helpers`
+- `n8n-conventions/node-errors`
+- `n8n-conventions/no-any-in-nodes`
+```
+
+A rule name says what the rule is about ("no-as-cast"), but the section adds no rule text and no instruction.
+H20 changes only this section.
+
 n8n's AGENTS.md tells the agent, under "Verify changes", to run formatting and lint checks on its changed files through `pnpm exec` with explicit file paths.
 The bullet begins "Before committing", and the agent of a task does not commit, so it could read the bullet as "not now".
-In every arm with the bullet, it therefore begins "When you have finished your changes" instead; the rest is n8n's own words (`n8n-feedback/arms/lint-doc.sh`).
-The two `_nolintdoc` arms remove the bullet.
+In every arm, it therefore begins "When you have finished your changes" instead; the rest is n8n's own words (`n8n-feedback/arms/lint-doc.sh`).
 In pilot 4, with "Before committing", the agent of `rules_nohook` linted in 2 of 8 runs; in pilot 5, with "When you have finished your changes", in 3 of 7.
 
-### The rules in n8n's lint in `rules_nohook`, `rules_hook` and `rules_nohook_nolintdoc`
+### The rules in n8n's lint in `rules_nohook`, `rules_pointers` and `rules_hook`
 
 The setup does what a team does when it adds rules to code that already breaks them (`n8n-feedback/arms/rules-in-lint.mjs`):
 
@@ -73,15 +91,15 @@ The package's own `eslint.config.mjs` gets the same rules after its own config, 
 Pilot 3 showed why: the agents linted their files that way, and with the rules only in a separate config, the lint was clean and the casts stayed.
 - n8n's code already breaks the rules about 20,000 times (cli 1,264, nodes-base 18,698). ESLint's bulk suppressions record them in `eslint-suppressions.json`, the file that ESLint reads by itself, so only new violations fail. When a file gets more violations of a rule than it had, ESLint reports all of them in that file, not only the new ones.
 - The package's `lint` script runs this ESLint pass first. n8n's own checks come after it, because some of them fail in a copy without a full build (nodes-base asks for generated metadata), and a pass after them would never run.
-- No pointer, no hook, and no word about the rules in any instruction file. The agent meets them only if it runs ESLint or the package's lint.
+- In `rules_nohook` and `rules_hook`, no word about the rules in any instruction file; in `rules_pointers`, only their names. Without the hook, the agent meets them only if it runs ESLint or the package's lint.
 - n8n lints mostly with oxlint, which has no bulk suppressions; the rules are therefore an ESLint pass, as nodes-base already runs one after oxlint.
 
 ## Design
 
 - Models: Claude Code with `sonnet` and `haiku`; the resolved ids are recorded per run.
-- Runs: 5 arms x 2 models x 4 tasks x 12 repeats = 480 runs, 96 per arm.
+- Runs: 4 arms x 2 models x 4 tasks x 12 repeats = 384 runs, 96 per arm.
 - A new seed in `study.json` interleaves the arms in time.
-- Turn cap: 60 in every arm; capped runs are reported per arm.
+- Turn cap: 100 in every arm; capped runs are reported per arm. It was 60 up to pilot 7, where the larger T2 took 45 to 60 turns on average per arm and one run reached the cap.
 - One Claude Code version for all runs, fixed before the pilot, with automatic updates off.
 - The lint loop is codemyrules 0.8.0 (commit `db8352b`), from a fixed checkout. The hook code is identical to the code that Plan 7 ran. Only the installer differs: Plan 7 used a newer one, which wrote the hook path in another form and a message for a hook that cannot start.
 - Every session starts with an empty config folder and an empty home (`cleanRun.freshConfig`), and the copies are outside the home folder, so no personal instruction file can reach a run. Plan 7 did not have this, nor the install and the prompts without "Do not run tests, lint or the app.", so `prose` also differs from Plan 7 in these points.
@@ -110,8 +128,8 @@ Power of the one-sided exact test, two arms, without strata, at the smallest Hol
 | 48% | 5% | >99% | >99% | >99% |
 
 Three tests give a smallest bar of 0.0167.
-In the pilots, `rules_nohook` violated in 4 or 5 of 8 runs and `rules_hook`'s loop in none, so H21 has power above 99% with 96 runs per arm if that repeats.
-H19 and H20 compare arms that were close in the pilots; 96 runs per arm find 30% against 10% with 90% power, and a smaller difference not likely.
+In pilots 6 and 7, `rules_nohook` violated in 4 and 5 of 8 runs and `rules_hook` in 0 and 1 of 8, so H21 has power above 99% with 96 runs per arm if that repeats.
+H19 compared arms that were close in the pilots; 96 runs per arm find 30% against 10% with 90% power, and a smaller difference not likely.
 So the plan uses 96.
 
 ## Outcomes
@@ -124,14 +142,14 @@ So the plan uses 96.
 The hypotheses were set after the pilots (not analysed); the main study uses new runs.
 
 - H19: `prose` has more violating runs than `rules_nohook`. The rules in prose against the rules only in n8n's lint, when AGENTS.md tells the agent to lint when it has finished.
-- H20: `prose_nolintdoc` has more violating runs than `rules_nohook_nolintdoc`. The same, when AGENTS.md does not tell the agent to lint.
+- H20: `rules_nohook` has more violating runs than `rules_pointers`. With the rules only in lint: the names of the rules in AGENTS.md against the bullet alone.
 - H21: `rules_nohook` has more violating runs than `rules_hook`. With the rules only in lint: the hook against the bullet alone.
 - Test: exact conditional Cochran-Mantel-Haenszel, one-sided, stratified by model and task; Holm over H19 to H21 at a family-wise alpha of 0.05.
 
 Descriptive, with 95% intervals and without a test decision:
 
 - `prose` against `rules_hook`: the rules in prose against the rules in lint with the hook, the question of Plan 7 without pointers.
-- `prose_nolintdoc` against `prose`, and `rules_nohook_nolintdoc` against `rules_nohook`: what the bullet adds.
+- `prose` against `rules_pointers`, and `rules_pointers` against `rules_hook`: the pointer against prose, and against the hook.
 - How often the agent runs lint in each arm, and in the arms with the rules in lint, how often a lint run reports one of the six rules.
 - Cost ratio of every arm against `prose`, with and without the review fix.
 - Verify pass rate per arm.
@@ -145,11 +163,11 @@ Descriptive, with 95% intervals and without a test decision:
 | no | yes | Moving the rules into lint helps only when a hook runs the lint. |
 | no | no | We did not show that moving the rules into lint or adding a hook helps. The paper says so. |
 
-H20 is read on its own: if it holds, rules in lint help even when the agent is not told to lint; if not, the agent must be told or made to lint.
+H20 is read on its own: if it holds, naming the lint rules in AGENTS.md is enough to make the agent use them; if not, the names alone do not help.
 
 ## Measurement checks
 
-- 60 diffs, 12 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by three raters: the author and two outside raters (see below).
+- 60 diffs, 15 per arm, drawn with a fixed seed and shown without the arm, labelled for each convention by three raters: the author and two outside raters (see below).
 - Agreement is reported as Krippendorff's alpha over the three raters, and as raw agreement and Cohen's kappa for each of the three pairs.
 - The final label of each item is the majority of the three. When all three answers differ (`yes`, `no`, `unclear`), the item counts as `unclear`.
 
@@ -183,17 +201,17 @@ The share of met requirements is reported per arm with its interval, without a t
 ## Cost and time
 
 Plan 7 took 7.5 hours and $22 for 128 runs.
-The harness runs one session per arm at the same time, so the time depends on the runs per arm: 96 instead of 64, about 11 hours, if the usage limit of the account allows five sessions at once.
-The cost at the same rate is $82 for 480 runs. The lint runs will add to both.
+Pilot 7, with the larger T2, cost $0.41 per run on average, so the 384 runs cost about $160 at API prices.
+The harness runs one session per arm at the same time; pilot 7 needed about 1 minute of wall time per run.
+The usage limit of the account allows about 30 to 40 such runs in 5 hours, so the study takes about 3 days; the harness resumes after each limit.
 The install needs about 3 GB per copy, from one pnpm store.
-The pilot gives the real numbers.
 
 ## Before registration
 
-1. Done: the `cleanRun` option of the harness, the five arms with tests, the analysis `bench/plan8.mjs`. The setup of `rules_nohook` was run end to end on a full n8n copy: `pnpm lint` passes before the change, and reports a new `as` cast in nodes-base (19 seconds) and a new `.manager` call in cli (24 seconds).
-2. Done: the author approved the requirement checklists (`n8n-feedback/checklists.md`) on 2026-12-17, with T2 replaced by the favorites task. T2 was replaced again after pilot 6 by favorite lists with sharing and history, and its checklist must be approved again.
+1. Done: the `cleanRun` option of the harness, the four arms with tests, the analysis `bench/plan8.mjs`. The setup of `rules_nohook` was run end to end on a full n8n copy: `pnpm lint` passes before the change, and reports a new `as` cast in nodes-base (19 seconds) and a new `.manager` call in cli (24 seconds).
+2. Done: the author approved the requirement checklists (`n8n-feedback/checklists.md`) on 2026-12-17, with T2 replaced by the favorites task. T2 was replaced again after pilot 6 by favorite lists with sharing and history; the author approved its new twelve-item checklist on 2026-12-18.
 3. Done: the label sheets for three raters and their analysis (`bench/plan8-prepare.mjs`, `bench/plan8-labels.mjs`): one page per rater that opens in any browser without the repo, and Krippendorff's alpha, pairwise kappa, majority labels and met requirements in `bench/plan8.mjs`.
-4. Pilot: 1 run per arm, model and task (40 runs, not analysed), with the five arms of this plan. Pilots 1 to 5 (not analysed) tested earlier designs; see Decisions.
+4. Done: pilots 6 to 8, 1 run per arm, model and task (not analysed). Pilot 7 had the larger T2, and pilot 8 the turn cap of 100; `rules_pointers` ran in pilot 8 only, after the other arms. Pilots 1 to 5 (not analysed) tested earlier designs; see Decisions. The results are in `n8n-feedback/results-pilot-6`, `n8n-feedback/results-pilot-7` and `n8n-feedback/results-pilot`.
 5. Register on OSF (the author submits).
 
 ## Decisions
@@ -205,14 +223,18 @@ Decided by the author on 2026-12-17:
 - Each rule lives in one place only. The arms `prose_review` (prose and a self-review), `prose_lint` (prose and the loop) and `rules` (the rules in lint, two pointers and the loop) are dropped after pilot 5, because they put a rule in two places, or test pointers, which Plan 7 tested. In pilots 3 to 5, `prose_lint` and `rules` violated in 0 of 8 runs each time, and `prose_review` in 0 to 2 of 8.
 - `rules_hook`: `rules_nohook` plus the lint loop of Plan 7, no pointers. H21.
 - `rules_nohook`: the rule blocks removed, no pointers, no hook, the rules in n8n's own lint; the agent lints as it normally does. H19.
-- `prose_nolintdoc` and `rules_nohook_nolintdoc`, without n8n's AGENTS.md bullet that tells the agent to lint. H20. In the arms with the rules in lint, the rules also go into each package's own `eslint.config.mjs` (after pilot 3).
+- `rules_pointers`: `rules_nohook` plus the names of the six lint rules in AGENTS.md, no rule text, no hook. H20. Added after pilot 8, because Plan 7 tested its pointers only with the hook, and its pointers were short rule texts. The author chose the rule names over file names only, because a team lists its rules this way.
+- `prose_nolintdoc` and `rules_nohook_nolintdoc` (without the AGENTS.md bullet) ran in pilots 4 to 8 and are dropped after pilot 8 to keep the study short. In pilots 7 and 8, `rules_nohook_nolintdoc` violated in 8 of 8 runs both times, and the agent ran lint in none.
+- In the arms with the rules in lint, the rules also go into each package's own `eslint.config.mjs` (after pilot 3).
 - In every arm with the bullet, it begins "When you have finished your changes" instead of "Before committing", because the agent of a task does not commit (after pilot 4).
 - No prompt tells the agent what not to run ("Do not run tests, lint or the app." is removed), and n8n is installed in every copy.
 - The agent may run n8n's lint, typecheck, build, test and format scripts and read-only commands, in Claude Code's sandbox; the copies are built like a developer's checkout (after pilot 2).
 - The old violations are suppressed with ESLint's bulk suppressions, as a team does when it adds a rule to code that breaks it.
-- 12 diffs per arm for the hand labels, 60 in all.
+- 15 diffs per arm for the hand labels, 60 in all.
 - T2 of Plan 7 (OAuth) is replaced by a favorites task, a more common feature. After pilot 6 it became a larger task (favorite lists with sharing and history), because the small version gave no violations and real agentic work changes many files. Its checklist has twelve items.
 - The checklists of T1, T3 and T4 are approved as written.
+- Every task prompt ends with "Do not ask questions", and a run that changes no file is left out (after pilot 6).
+- The turn cap is 100 (after pilot 7).
 
 ## Deviations
 

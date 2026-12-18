@@ -3,7 +3,7 @@
 //   1. for every run with a review fix, the code at the end of the task (before the fix), rebuilt from the session
 //      logs (<run>/after-task.patch);
 //   2. studies/plan-8-labels/:
-//        rater-1.html, rater-2.html, rater-3.html   one page per rater: the same 60 diffs (12 per arm, drawn with the
+//        rater-1.html, rater-2.html, rater-3.html   one page per rater: the same 60 diffs (15 per arm, drawn with the
 //                                                   study seed, in a seeded order, arm hidden), each with the
 //                                                   conventions in scope of its files and the checklist of its task
 //        practice.html                              3 diffs of Plan 7, one per task that Plan 7 shares (T1, T3, T4), labelled together with the author
@@ -32,12 +32,12 @@ export const KEY_PATHS = [path.join(LABELS, 'key.json'), path.join(os.homedir(),
 export const CHECKERS = path.join(ROOT, 'studies', 'n8n-conventions'); // Plan 8 uses the conventions and checkers of Plan 7
 const CHECKLISTS = path.join(ROOT, 'studies', 'n8n-feedback', 'checklists.md');
 const PLAN7_LABELS = path.join(ROOT, 'studies', 'plan-7-labels');
-export const PER_ARM = 12; // 5 arms x 12 = 60 diffs, the number the raters agreed to
+export const PER_ARM = 15; // 4 arms x 15 = 60 diffs, the number the raters agreed to
 export const SEED = 20261217;
 
 const taskOf = (runId) => runId.match(/-(T\d+)-\d+$/)?.[1];
 
-// 12 runs per arm, drawn from the finished runs of the main models, then all 60 in one seeded order: D01..D60.
+// 15 runs per arm, drawn from the finished runs of the main models, then all 60 in one seeded order: D01..D60.
 export function draw(runs, seed = SEED, perArm = PER_ARM) {
   const picked = LABEL_ARMS.flatMap((arm) => {
     const pool = runs.filter((r) => r.ok && r.arm === arm && MODELS.includes(r.model)).sort((a, b) => a.id.localeCompare(b.id));
